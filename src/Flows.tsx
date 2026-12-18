@@ -1,10 +1,11 @@
-﻿import {useEffect,useState} from 'react';
+import {useEffect,useState} from 'react';
 import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
 import {ArrowRight,MapPin,Check,Package,Clock} from 'lucide-react';
 import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput} from './shared';
 import {categories,formatTime,message,uploadMedia,type Allocation,type AssistantReply,type DemandGroup,type Location,type Match,type NearbyOffer,type Need,type Offer,type OfferResource,type Opportunity,type Organisation,type RequestInput,type Resource} from './api';
-import {Status,useAction,useLive,useNearby,useProfile,useRemote} from './live';
-import {blankLocation,LiveNeedCard,localInputTime,LocationFields,requestImage,requestTitle,ResourceFields,SaveRequest,toIso,validLocation,type LocationDraft} from './live-ui';
+import {Status,useAction,useLive,useNearby,useProfile,useRemote,type NearbyRadius} from './live';
+import {blankLocation,formatLocation,LiveNeedCard,localInputTime,LocationFields,NearbyRadiusSelect,requestImage,requestTitle,ResourceFields,SaveRequest,toIso,validLocation,type LocationDraft} from './live-ui';
+import {stateForCity} from './india-locations';
 import type {MapPoint} from './CommunityMap';
 import LazyMap from './LazyMap';
 import VoiceInput from './VoiceInput';
@@ -18,7 +19,7 @@ const beneficiaryTypes=['Myself','My family','Someone else','Animal','Organisati
 const requestResource:Resource={category:'Blankets',name:'Blankets',quantity:1};
 const offerResource:OfferResource={category:'Clothes',name:'',quantity:1,condition:'Gently used'};
 
-export function RequestForm({report=false}:{report?:boolean}){
+export function RequestForm(){
   const {draft,setDraft}=useLive();
   const {data:profile}=useProfile();
   const go=useNavigate();
@@ -26,13 +27,16 @@ export function RequestForm({report=false}:{report?:boolean}){
   const {state}=useLocation();
   const assistant=(state?.assistant as AssistantReply|undefined)?.draft;
   const editing=params.has('edit')?draft:null;
-  const [who,setWho]=useState(editing?.beneficiary || assistant?.beneficiary || (report?'Someone else':'My family'));
-  const [items,setItems]=useState<Resource[]>(editing?.items || (assistant?.items.length?assistant.items.map(item=>({...item,quantity:item.quantity??0})):[requestResource]));
-  const [loc,setLoc]=useState<LocationDraft>(editing?{...editing.location,latitude:String(editing.location.latitude),longitude:String(editing.location.longitude)}:{...blankLocation,area:assistant?.locationHint||'',city:profile?.city || ''});
+  const [who,setWho]=useState(editing?.beneficiary || assistant?.beneficiary || 'My family');
+  const [items,setItems]=useState<Resource[]>(()=>{
+    const resources=editing?.items || assistant?.items.map(item=>({...item,quantity:item.quantity??0})) || [];
+    const supported=resources.filter(item=>item.category!=='Volunteering');
+    return supported.length?supported:[requestResource];
+  });
+  const [loc,setLoc]=useState<LocationDraft>(editing?{...editing.location,address:editing.location.address||editing.location.area,state:editing.location.state||stateForCity(editing.location.city),latitude:String(editing.location.latitude),longitude:String(editing.location.longitude)}:{...blankLocation,address:assistant?.locationHint||'',city:profile?.city || '',state:profile?.state||stateForCity(profile?.city)});
   const [desc,setDesc]=useState(editing?.description || assistant?.summary || '');
   const [urg,setUrg]=useState(editing?.urgent || false);
   const [requiredBy,setRequiredBy]=useState(localInputTime(editing?.requiredBy));
-  const [availability,setAvailability]=useState(editing?.availability || '');
   const [contact,setContact]=useState(editing?.contact || '');
   const [shelter,setShelter]=useState(editing?.shelter || '');
   const [beneficiaryCount,setBeneficiaryCount]=useState(editing?.beneficiaryCount?.toString() || '');
@@ -44,12 +48,11 @@ export function RequestForm({report=false}:{report?:boolean}){
   function review(){
     try {
       if(!desc.trim())throw new Error('Describe the need before reviewing.');
-      if(!availability.trim())throw new Error('Enter a time when you can coordinate.');
       if(items.some(item=>!item.name.trim()||item.quantity<1))throw new Error('Enter a name and positive quantity for each item.');
       const count=beneficiaryCount?Number(beneficiaryCount):undefined;
       if(count!==undefined&&(!Number.isInteger(count)||count<1||count>10000))throw new Error('Enter a valid number of beneficiaries.');
       const body:RequestInput={beneficiary:who,items,description:desc,urgent:urg,
-        location:validLocation(loc),requiredBy:toIso(requiredBy,'required-by time'),availability,contact,shelter,beneficiaryCount:count};
+        location:validLocation(loc),requiredBy:toIso(requiredBy,'required-by time'),contact,shelter,beneficiaryCount:count};
       if(!extraction.requireSignIn())return;
       setDraft(body);
       go('/review',{state:{photo}});
@@ -63,12 +66,13 @@ export function RequestForm({report=false}:{report?:boolean}){
     if(!result)return;
     setAI(result);
     if(result.beneficiary&&beneficiaryTypes.includes(result.beneficiary))setWho(result.beneficiary);
-    if(result.locationHint&&!loc.area)setLoc({...loc,area:result.locationHint});
-    if(result.items.length)setItems(result.items.map(item=>({...item,quantity:item.quantity??0})));
+    if(result.locationHint)setLoc(current=>current.address?current:{...current,address:result.locationHint!});
+    const supported=result.items.filter(item=>item.category!=='Volunteering');
+    if(supported.length)setItems(supported.map(item=>({...item,quantity:item.quantity??0})));
   }
 
-  return <><Heading title={report?'Report a need':'Request help'} sub={report?'Tell us about someone nearby who needs help this winter.':'Get help for yourself or your family this winter.'}/>
-    <div className="split"><PhotoPanel image={report?'scene':'family'} title={report?'A need in your neighbourhood':'Winter essentials'}/><section className="panel stack">
+  return <><Heading title="Request help" sub="Get help for yourself, your family, or someone in your community."/>
+    <div className="split"><PhotoPanel image="family" title="Winter essentials"/><section className="panel stack">
       <h3>Who needs help?</h3><Choices items={beneficiaryTypes} value={who} set={setWho}/>
       <label>Describe the need<textarea maxLength={2000} value={desc} placeholder="What would help, and where?" onChange={e=>setDesc(e.target.value)}/></label>
       <VoiceInput onText={value=>setDesc(value.slice(0,2000))}/>
@@ -82,14 +86,13 @@ export function RequestForm({report=false}:{report?:boolean}){
       <button className="inline" disabled={items.length>=15} onClick={()=>setItems(current=>[...current,requestResource])}>Add another item</button>
       <LocationFields value={loc} set={setLoc}/>
       <label>Required by<input type="datetime-local" value={requiredBy} onChange={e=>setRequiredBy(e.target.value)}/></label>
-      <label>Reporter availability<input maxLength={250} value={availability} onChange={e=>setAvailability(e.target.value)}/></label>
       <label>Number of beneficiaries (if known)<input type="number" min={1} max={10000} value={beneficiaryCount} onChange={e=>setBeneficiaryCount(e.target.value)}/></label>
       <label>Current shelter condition (optional)<input maxLength={250} value={shelter} onChange={e=>setShelter(e.target.value)}/></label>
       <label>Private contact for coordination (optional)<input maxLength={250} value={contact} onChange={e=>setContact(e.target.value)}/></label>
       <label className="check"><input type="checkbox" checked={urg} onChange={e=>setUrg(e.target.checked)}/> Urgent request</label>
       {items.some(item=>['Medical assistance','Animal assistance'].includes(item.category))&&<p className="notice">Seek appropriate professional care for medical needs or injured animals.</p>}
       <PhotoInput set={setPhoto}/>{photo&&<><Art className="thumb" name={photo}/><button className="inline" onClick={()=>setPhoto('')}>Remove photo</button></>}
-      <Status error={error}/><button className="btn" onClick={review}>{report?'Review report':'Review request'}<ArrowRight size={17}/></button>
+      <Status error={error}/><button className="btn" onClick={review}>Review request<ArrowRight size={17}/></button>
     </section></div></>;
 }
 
@@ -102,10 +105,10 @@ export function Review(){
   const [pending,setPending]=useState(false);
   const [photoKey,setPhotoKey]=useState('');
   const [error,setError]=useState('');
-  if(!draft)return <><Heading title="Review report" back="/report"/><p className="notice">Start a request to review it here.</p><CTA to="/report">Report a need</CTA></>;
+  if(!draft)return <><Heading title="Review request" back="/request"/><p className="notice">Start a request to review it here.</p><CTA to="/request">Request help</CTA></>;
   const d=draft;
-  const back=['My family','Myself'].includes(d.beneficiary)?'/request':'/report';
-  const facts:Record<string,string>={Beneficiary:d.beneficiary,Location:d.location.area+', '+d.location.city,Urgency:d.urgent?'High':'Normal','Required by':formatTime(d.requiredBy),Availability:d.availability};
+  const back='/request';
+  const facts:Record<string,string>={Beneficiary:d.beneficiary,Location:formatLocation(d.location,true),Urgency:d.urgent?'High':'Normal','Required by':formatTime(d.requiredBy)};
   async function post(){
     setPending(true);
     setError('');
@@ -117,11 +120,11 @@ export function Review(){
     }catch(failure){setError(message(failure))}
     finally{setPending(false)}
   }
-  return <><Heading title="Review report" back={back}/><div className="split"><PhotoPanel image={photo||(d.beneficiary==='Animal'?'dogs':'blankets')} title="Request summary" sub={d.description}/><section className="panel stack">
+  return <><Heading title="Review request" back={back}/><div className="split"><PhotoPanel image={photo||(d.beneficiary==='Animal'?'dogs':'blankets')} title="Request summary" sub={d.description}/><section className="panel stack">
     <div className="line"><h2>Request summary</h2><Link className="inline" state={{photo}} to={back+'?edit'}>Edit</Link></div>
     {Object.entries(facts).map(([label,value])=><div className="fact" key={label}><b>{label}</b>{value}</div>)}
     {d.items.map((item,index)=><div className="fact" key={index}><b>{item.name}</b>{item.quantity}</div>)}
-    <p className="notice">Only the area is public. Photos are available to active participants.</p><Status error={error||action.error}/>
+    <p className="notice">The state and city are public. Photos and addresses are available to authorised participants.</p><Status error={error||action.error}/>
     <button className="btn" disabled={pending||action.pending} onClick={()=>void post()}>Post request <ArrowRight size={17}/></button>
   </section></div></>;
 }
@@ -131,18 +134,18 @@ export function Discover({map=false,volunteer=false}:{map?:boolean,volunteer?:bo
   const [params]=useSearchParams();
   const suggested=params.get('category')||'';
   const [category,setCategory]=useState(categories.includes(suggested)?suggested:'All categories');
-  const [radius,setRadius]=useState<number>();
+  const [radius,setRadius]=useState<NearbyRadius>();
   const [activity,setActivity]=useState('Nearby');
   const [pin,setPin]=useState('');
   const [priority,setPriority]=useState('');
   const [beneficiary,setBeneficiary]=useState('');
   const [outstanding,setOutstanding]=useState(false);
-  const selectedRadius=radius??(parseFloat(profile?.preferences.radius || '') || 5);
+  const selectedRadius=radius??(parseFloat(profile?.preferences.radius || '') || 'all');
   const nearby=useNearby(selectedRadius,category==='All categories'?undefined:category,{priority,beneficiary,outstanding});
   const list=nearby.data || [];
   const coordinates=nearby.origin?new URLSearchParams({...Object.fromEntries(Object.entries(nearby.origin).map(([key,value])=>[key,String(value)])),radius:String(selectedRadius)}):new URLSearchParams();
   if(category!=='All categories')coordinates.set('category',category);
-  const offers=useRemote<NearbyOffer[]>(map?'/offers/nearby?'+coordinates:null);
+  const offers=useRemote<NearbyOffer[]>(map&&!nearby.needsLocation?'/offers/nearby?'+coordinates:null);
   const organisations=useRemote<Organisation[]>(map?'/organisations':null);
   const opportunities=useRemote<Opportunity[]>(map?'/opportunities':null);
   const groups=useRemote<DemandGroup[]>(map&&profile?.organisationId?'/groups':null);
@@ -158,7 +161,7 @@ export function Discover({map=false,volunteer=false}:{map?:boolean,volunteer?:bo
   return <><Heading title={volunteer?'Help in person':'Nearby requests'} sub={volunteer?'Bring your own supplies directly to someone nearby.':'Find people and animals who need winter essentials.'}/>
     <div className="toolbar">
       {volunteer?<Choices items={['Nearby','My activity']} value={activity} set={setActivity}/>:<div className="choices"><Link className={!map?'chosen':''} to="/nearby">List</Link><Link className={map?'chosen':''} to="/map">Map</Link></div>}
-      <select aria-label="Search radius" value={selectedRadius} disabled={!nearby.origin} onChange={e=>setRadius(+e.target.value)}>{[1,2,5,10].map(k=><option key={k} value={k}>Within {k} km</option>)}</select>
+      <NearbyRadiusSelect value={selectedRadius} set={value=>{setRadius(value);if(value!=='all'&&!nearby.origin)nearby.locate()}}/>
       <select aria-label="Category" value={category} onChange={e=>setCategory(e.target.value)}>{['All categories',...categories].map(key=><option key={key}>{key}</option>)}</select>
       <select aria-label="Beneficiary" value={beneficiary} onChange={e=>setBeneficiary(e.target.value)}><option value="">People and animals</option><option value="human">People</option><option value="animal">Animals</option></select>
       <select aria-label="Priority" value={priority} onChange={e=>setPriority(e.target.value)}><option value="">Any priority</option><option value="urgent">Urgent</option><option value="high">High</option><option value="normal">Normal</option></select>
@@ -167,11 +170,12 @@ export function Discover({map=false,volunteer=false}:{map?:boolean,volunteer?:bo
       {volunteer&&<Link className="inline" to="/opportunities">Organisation activities</Link>}
     </div>
     <Status loading={nearby.loading} error={nearby.error||nearby.locationError}/>
+    {nearby.needsLocation&&<p className="notice">Use your location to find requests within {selectedRadius} km, or select All.</p>}
     {activity==='My activity'?<Row to="/commitment" title="My commitments"/>:map?<div className="split"><div className="map"><LazyMap points={points} initial={nearby.origin} selected={pin||selected?.id} onSelect={point=>setPin(point.id)}/></div>
       {selected?<LiveNeedCard need={selected}/>:active?<section className="panel stack"><h2>{active.title}</h2>
         {active.kind==='activity'?<CTA to={'/opportunities/'+active.id}>View activity</CTA>:active.kind==='organisation'?<p>{organisations.data?.find(org=>org.id===active.id)?.description||'Community organisation'}</p>:
         active.kind==='group'?<p>{groups.data?.find(group=>group.id===active.id)?.outstanding} outstanding items</p>:
-        <p>{offers.data?.find(offer=>offer.id===active.id)?.available} available</p>}</section>:!nearby.loading&&!nearby.error&&<p>No requests match these filters.</p>}</div>:<div className="cards">{list.map(need=><LiveNeedCard need={need} key={need.id}/>)}{!list.length&&!nearby.loading&&!nearby.error&&<p>No requests match these filters.</p>}</div>}
+        <p>{offers.data?.find(offer=>offer.id===active.id)?.available} available</p>}</section>:!nearby.needsLocation&&!nearby.loading&&!nearby.error&&<p>No requests match these filters.</p>}</div>:<div className="cards">{list.map(need=><LiveNeedCard need={need} key={need.id}/>)}{!list.length&&!nearby.needsLocation&&!nearby.loading&&!nearby.error&&<p>No requests match these filters.</p>}</div>}
   </>;
 }
 
@@ -185,7 +189,7 @@ export function Detail(){
   const need=result.data;
   const isReporter=owned.data?.some(request=>request.id===id);
   return <><Heading title="Request details" back="/nearby"/><Status {...result}/>
-    {need&&<div className="split"><PhotoPanel image={requestImage(need)} title={requestTitle(need)} sub={need.location.area+' · '+need.location.city}/><div className="panel stack">
+    {need&&<div className="split"><PhotoPanel image={requestImage(need)} title={requestTitle(need)} sub={formatLocation(need.location)}/><div className="panel stack">
       <div className="line"><span className="pill">{need.urgent?'Urgent':need.items[0]?.category}</span><SaveRequest id={need.id}/></div>
       <h2>{requestTitle(need)}</h2><p>{need.description}</p><p>Required by {formatTime(need.requiredBy)}</p>
       {need.weather&&<div className="notice">Suggested priority: {need.priority}. Overnight forecast: {need.weather.forecastMinimum}°C. <a href="https://open-meteo.com/">Weather by Open-Meteo</a></div>}
@@ -246,10 +250,9 @@ export function Coordination(){
   return <><Heading title="Coordinate delivery" back={'/requests/'+id}/><section className="panel stack"><Status {...result}/>
     {!signedIn&&<CTA to={'/signin?next='+encodeURIComponent('/requests/'+id+'/coordination')}>Sign in to continue</CTA>}
     {details&&<>
-      <div className="fact"><MapPin size={16}/>{details.location.area}, {details.location.city}</div>
+      <div className="fact"><MapPin size={16}/>{formatLocation(details.location)}</div>
       {details.location.landmark&&<div className="fact"><b>Landmark</b>{details.location.landmark}</div>}
       {details.location.address&&<div className="fact"><b>Address</b>{details.location.address}</div>}
-      {details.availability&&<div className="fact"><b>Reporter availability</b>{details.availability}</div>}
       <div className="fact"><b>Contact</b>{details.contact||'No contact details were shared.'}</div>
       {photo.data&&<img className="thumb" src={photo.data.url} alt="Private request attachment" referrerPolicy="no-referrer"/>}
     </>}
@@ -269,7 +272,7 @@ export function Donate(){
   const extraction=useAction();
   const [items,setItems]=useState<OfferResource[]>(assistant?.items.length?assistant.items.map(item=>({...item,quantity:item.quantity??0,condition:'Gently used'})):[offerResource]);
   const [photo,setPhoto]=useState('');
-  const [loc,setLoc]=useState({...blankLocation,area:assistant?.locationHint||'',city:profile?.city||''});
+  const [loc,setLoc]=useState({...blankLocation,address:assistant?.locationHint||'',city:profile?.city||'',state:profile?.state||stateForCity(profile?.city)});
   const [start,setStart]=useState('');
   const [until,setUntil]=useState('');
   const [delivery,setDelivery]=useState<Offer['delivery']>('pickup');
@@ -325,7 +328,7 @@ export function Donate(){
         {items.length>1&&<button className="inline" onClick={()=>setItems(current=>current.filter((_,i)=>i!==index))}>Remove item</button>}
       </section>)}
       <button className="inline" disabled={items.length>=15} onClick={()=>setItems(current=>[...current,offerResource])}>Add another item</button>
-      <LocationFields areaLabel="Pickup area" value={loc} set={setLoc}/>
+      <LocationFields addressLabel="Pickup area / address" value={loc} set={setLoc}/>
       <label>Available from<input type="datetime-local" value={start} onChange={e=>setStart(e.target.value)}/></label>
       <label>Available until<input type="datetime-local" value={until} onChange={e=>setUntil(e.target.value)}/></label>
       <label>Delivery preference<select value={delivery} onChange={e=>setDelivery(e.target.value as Offer['delivery'])}><option value="pickup">NGO pickup</option><option value="personal">I can deliver</option><option value="drop_off">I can drop it off</option></select></label>
@@ -453,7 +456,7 @@ export function Ngo(){
     {!signedIn&&<CTA to="/signin?next=%2Fngo">Sign in with an organisation account</CTA>}
     {profile.data&&!organisation&&<p className="notice">This dashboard is available to organisation accounts.</p>}
     {organisation&&<><div className="ngo-hero"><div><span className="kicker">VERIFIED ORGANISATION</span><h2>{name}</h2><p>Community collections and deliveries</p></div><Art name="org"/></div>
-      <div className="toolbar"><Choices items={['Donations','Requests','Stock','Grouped demand']} value={tab} set={setTab}/><Link className="inline" to="/commitment">Active assistance</Link><Link className="inline" to="/opportunities/new">Publish an activity</Link><Link className="inline" to="/report">Publish an organisation need</Link></div>
+      <div className="toolbar"><Choices items={['Donations','Requests','Stock','Grouped demand']} value={tab} set={setTab}/><Link className="inline" to="/commitment">Active assistance</Link><Link className="inline" to="/opportunities/new">Publish an activity</Link><Link className="inline" to="/request">Publish an organisation need</Link></div>
       <Status loading={offers.loading||requests.loading||groups.loading} error={offers.error||requests.error||groups.error||orgResult.error}/>
       {tab==='Requests'?<div className="cards">{requests.data?.map(need=><LiveNeedCard key={need.id} need={need}/>)}</div>:
         tab==='Grouped demand'?<div className="cards">{groups.data?.map(group=><article key={group.id} className="panel stack">
@@ -481,7 +484,7 @@ export function Pickup(){
   const canAccept=d&&['accepted','listed'].includes(d.status)&&org;
   return <><Heading title="Pickup details" back="/ngo"/><Status {...result}/>{!id&&<CTA to="/ngo">Choose a pickup</CTA>}
     {d&&<div className="split"><PhotoPanel image={photo.data?.url||'pickup'} title={d.total+' '+d.name.toLowerCase()} sub={d.condition}/><div className="panel stack">
-      <h2>Collection details</h2><div className="fact"><Package/>{d.status}</div><div className="fact"><MapPin/>{d.location.area}, {d.location.city}</div><div className="fact"><Clock/>{formatTime(d.availableFrom)} – {formatTime(d.availableUntil)}</div>
+      <h2>Collection details</h2><div className="fact"><Package/>{d.status}</div><div className="fact"><MapPin/>{formatLocation(d.location)}</div><div className="fact"><Clock/>{formatTime(d.availableFrom)} – {formatTime(d.availableUntil)}</div>
       {d.location.address&&<div className="fact">{d.location.address}</div>}{d.contact&&<div className="fact">{d.contact}</div>}
       {d.instructions&&<p className="notice">{d.instructions}</p>}
       {canAccept&&<button className="btn" disabled={action.pending} onClick={()=>void action.run('/offers/'+d.id,'PATCH',{status:'scheduled'})}>{d.delivery==='drop_off'?'Accept drop-off':'Accept pickup'}</button>}

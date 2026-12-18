@@ -37,6 +37,23 @@ def call(method, path, user='', data=None, key=None):
 
 @unittest.skipUnless(API, 'Set WARMCONNECT_TEST_API to a dedicated fixture server URL.')
 class CoreAPI(unittest.TestCase):
+    def test_request_without_availability_and_unlimited_radius(self):
+        city = 'Radius test ' + uuid4().hex[:10]
+        location = {**LOC, 'area': city, 'city': city, 'state': 'Rajasthan'}
+        data = {'beneficiary': 'Someone else', 'description': 'Need winter supplies',
+                'location': location, 'requiredBy': when(48),
+                'items': [{'category': 'Blankets', 'name': 'Blanket', 'quantity': 1}]}
+        status, posted = call('POST', '/requests', 'reporter', data)
+        self.assertEqual(status, 201, posted)
+        self.assertEqual(posted['location']['state'], 'Rajasthan')
+        self.assertNotIn('address', posted['location'])
+        query = '?' + urlencode({'city': city, 'latitude': 19.08, 'longitude': 72.88})
+        self.assertEqual(call('GET', '/requests/nearby' + query + '&radius=5')[1], [])
+        status, nearby = call('GET', '/requests/nearby' + query + '&radius=all')
+        self.assertEqual(status, 200, nearby)
+        self.assertEqual([row['id'] for row in nearby], [posted['id']])
+        self.assertGreater(nearby[0]['distance'], 100)
+
     def test_p1_grouping_impact_and_volunteer_interest(self):
         city = 'Grouping test ' + uuid4().hex[:10]
         request_body = {'beneficiary': 'Someone else', 'description': 'Local group test',

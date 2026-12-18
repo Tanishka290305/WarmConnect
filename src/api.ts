@@ -3,6 +3,7 @@ export type Location = {
   longitude: number;
   area: string;
   city: string;
+  state?: string;
   address?: string;
   landmark?: string;
 };
@@ -113,7 +114,7 @@ export type RequestInput = {
   beneficiary: string;
   description: string;
   requiredBy: string;
-  availability: string;
+  availability?: string;
   urgent: boolean;
   location: Location;
   contact: string;
@@ -175,7 +176,7 @@ export type Allocation = {
 };
 
 export type Preferences = {language: string; radius: string; voice: string; nearby: boolean; messages: boolean; rewards: boolean};
-export type Profile = {id: string; name: string; email: string; phone: string; city: string; preferences: Partial<Preferences>; saved: string[]; organisationId: string | null};
+export type Profile = {id: string; name: string; email: string; phone: string; city: string; state?: string; preferences: Partial<Preferences>; saved: string[]; organisationId: string | null};
 
 const apiOrigin = (import.meta.env.VITE_WARMCONNECT_API_URL || '/api').replace(/\/$/, '');
 const cognitoDomain = (import.meta.env.VITE_COGNITO_DOMAIN || '').replace(/\/$/, '');

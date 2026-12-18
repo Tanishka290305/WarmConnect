@@ -3,7 +3,7 @@ import {useNavigate,useParams} from 'react-router-dom';
 import {ArrowRight,Clock,MapPin,Users} from 'lucide-react';
 import {formatTime,message,type Opportunity} from './api';
 import {Status,useAction,useLive,useProfile,useRemote} from './live';
-import {blankLocation,LocationFields,toIso,validLocation} from './live-ui';
+import {blankLocation,formatLocation,LocationFields,toIso,validLocation} from './live-ui';
 import {Art,CTA,Heading,Row} from './shared';
 
 const categories=['Blanket distribution','Winter clothing collection','Food distribution',
@@ -52,7 +52,7 @@ export function OpportunityDetails(){
     <Status {...result}/>
     {row&&<div className="split"><div className="art-intro"><Art name={row.category==='Animal welfare'?'dogs':'volunteer'}/><h2>{row.category}</h2></div>
       <section className="panel stack"><h2>Activity details</h2><p>{row.description}</p>
-        <div className="fact"><MapPin size={16}/>{[row.location.area,row.location.city,row.location.address,row.location.landmark].filter(Boolean).join(' · ')}</div>
+        <div className="fact"><MapPin size={16}/>{[formatLocation(row.location,true),row.location.landmark].filter(Boolean).join(' · ')}</div>
         <div className="fact"><Clock size={16}/>{formatTime(row.startsAt)} – {formatTime(row.endsAt)}</div>
         <div className="fact"><Users size={16}/>{row.volunteersRequired} volunteers needed · {row.interestedCount} interested</div>
         {row.requirements&&<div className="fact"><b>Participation requirements</b>{row.requirements}</div>}
@@ -101,7 +101,7 @@ export function CreateOpportunity(){
         <label>Activity title<input required maxLength={150} value={title} onChange={e=>setTitle(e.target.value)}/></label>
         <label>Description<textarea required maxLength={2000} value={description} onChange={e=>setDescription(e.target.value)}/></label>
         <label>Category<select value={category} onChange={e=>setCategory(e.target.value)}>{categories.map(value=><option key={value}>{value}</option>)}</select></label>
-        <LocationFields value={location} set={setLocation}/>
+        <LocationFields value={location} set={setLocation} publicAddress/>
         <label>Starts at<input required type="datetime-local" value={start} onChange={e=>setStart(e.target.value)}/></label>
         <label>Ends at<input required type="datetime-local" value={end} onChange={e=>setEnd(e.target.value)}/></label>
         <label>Volunteers needed<input required type="number" min={1} max={10000} value={count} onChange={e=>setCount(e.target.value)}/></label>

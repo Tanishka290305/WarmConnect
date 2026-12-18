@@ -1,10 +1,11 @@
-import {useState} from 'react';
+import {useState, type Dispatch, type SetStateAction} from 'react';
 import {Link} from 'react-router-dom';
 import {Heart, MapPin} from 'lucide-react';
 import {Art, Count, Progress} from './shared';
 import {categories, type Location, type Need, type Resource} from './api';
-import {Status, useAction, useProfile} from './live';
+import {nearbyRadii, Status, useAction, useProfile, type NearbyRadius} from './live';
 import LazyMap from './LazyMap';
+import {citiesByState} from './india-locations';
 
 export function requestTitle(need: Need) {
   return need.items.map(item => item.name).join(', ') + ' needed in ' + need.location.area;
@@ -39,21 +40,54 @@ export function LiveNeedCard({need}: {need: Need}) {
   </article>;
 }
 
-export type LocationDraft = Omit<Location, 'latitude' | 'longitude'> & {latitude: string; longitude: string};
+export type LocationDraft = Omit<Location, 'latitude' | 'longitude' | 'area' | 'address' | 'state'> & {latitude: string; longitude: string; address: string; state: string};
 
-export const blankLocation: LocationDraft = {area: '', city: '', latitude: '', longitude: '', address: '', landmark: ''};
+export const blankLocation: LocationDraft = {state: '', city: '', latitude: '', longitude: '', address: '', landmark: ''};
 
 export function validLocation(value: LocationDraft): Location {
   const latitude = Number(value.latitude);
   const longitude = Number(value.longitude);
-  if (!value.area.trim() || !value.city.trim() || !value.latitude.trim() || !value.longitude.trim()
+  if (!value.address.trim() || !value.state || !value.city.trim() || !value.latitude.trim() || !value.longitude.trim()
     || !Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
-    throw new Error('Enter a city and area, then use your current location or enter valid coordinates.');
+    throw new Error('Enter an area or address, select a state and city, then use your current location or enter valid coordinates.');
   }
-  return {...value, latitude, longitude};
+  const city = value.city.trim();
+  return {...value, area: city, city, address: value.address.trim(), latitude, longitude};
 }
 
-export function LocationFields({value, set, areaLabel = 'Area'}: {value: LocationDraft; set: (value: LocationDraft) => void; areaLabel?: string}) {
+export function formatLocation(location: Location, includeAddress = false) {
+  return [...new Set([includeAddress ? location.address : '', location.area, location.city, location.state].filter(Boolean))].join(', ');
+}
+
+export function NearbyRadiusSelect({value, set}: {value: NearbyRadius; set: (radius: NearbyRadius) => void}) {
+  return <select aria-label="Search radius" value={value} onChange={e => set(e.target.value === 'all' ? 'all' : Number(e.target.value))}>
+    <option value="all">All</option>
+    {nearbyRadii.map(radius => <option key={radius} value={radius}>{radius} km</option>)}
+  </select>;
+}
+
+export function StateCityFields({state, city, set}: {state: string; city: string; set: (state: string, city: string) => void}) {
+  const [other, setOther] = useState(false);
+  const cities = citiesByState[state] || [];
+  const custom = other || (Boolean(city) && !cities.includes(city));
+  return <>
+    <label>State<select aria-label="State" value={state} onChange={e => {setOther(false); set(e.target.value, '');}}>
+      <option value="">Select state or union territory</option>
+      {Object.keys(citiesByState).map(name => <option key={name}>{name}</option>)}
+    </select></label>
+    <label>City<select aria-label="City" disabled={!state} value={custom ? 'other' : city} onChange={e => {
+      setOther(e.target.value === 'other');
+      set(state, e.target.value === 'other' ? '' : e.target.value);
+    }}>
+      <option value="">Select city</option>
+      {cities.map(name => <option key={name}>{name}</option>)}
+      <option value="other">Other city or town</option>
+    </select></label>
+    {custom && <label>City or town name<input maxLength={150} value={city} onChange={e => set(state, e.target.value)}/></label>}
+  </>;
+}
+
+export function LocationFields({value, set, addressLabel = 'Area / address', publicAddress = false}: {value: LocationDraft; set: Dispatch<SetStateAction<LocationDraft>>; addressLabel?: string; publicAddress?: boolean}) {
   const [error, setError] = useState('');
   const [locating, setLocating] = useState(false);
   const [showMap, setShowMap] = useState(false);
@@ -69,7 +103,7 @@ export function LocationFields({value, set, areaLabel = 'Area'}: {value: Locatio
     }
     setLocating(true);
     navigator.geolocation.getCurrentPosition(({coords}) => {
-      set({...value, latitude: coords.latitude.toFixed(6), longitude: coords.longitude.toFixed(6)});
+      set(current=>({...current, latitude: coords.latitude.toFixed(6), longitude: coords.longitude.toFixed(6)}));
       setLocating(false);
     }, () => {
       setLocating(false);
@@ -77,8 +111,9 @@ export function LocationFields({value, set, areaLabel = 'Area'}: {value: Locatio
     }, {timeout: 10000});
   }
   return <>
-    <label>{areaLabel}<input maxLength={150} value={value.area} onChange={e => set({...value, area: e.target.value})}/></label>
-    <label>City or locality<input maxLength={150} value={value.city} onChange={e => set({...value, city: e.target.value})}/></label>
+    <label>{addressLabel}<input maxLength={250} value={value.address} onChange={e => set({...value, address: e.target.value})}/></label>
+    <StateCityFields state={value.state} city={value.city} set={(state, city) => set({...value, state, city})}/>
+    <small>{publicAddress ? 'This location will appear on the activity listing.' : 'The state and city are public. The address is shared with authorised participants.'}</small>
     <button className="btn secondary" type="button" disabled={locating} onClick={locate}><MapPin size={16}/>{locating ? 'Finding location…' : 'Use my current location'}</button>
     <button className="inline" type="button" aria-expanded={showMap} onClick={()=>setShowMap(current=>!current)}><MapPin size={16}/>{showMap?'Hide map':'Choose on map'}</button>
     {showMap&&<div className="map"><LazyMap onPick={(lat,lon)=>set({...value,latitude:lat.toFixed(6),longitude:lon.toFixed(6)})}
@@ -86,11 +121,10 @@ export function LocationFields({value, set, areaLabel = 'Area'}: {value: Locatio
       <p className="map-pins">{picked?'Location selected.':'Select the approximate location on the map.'}</p></div>}
     <Status error={error}/>
     <details open={Boolean(value.latitude || value.longitude) || undefined}>
-      <summary>Enter coordinates or private location details</summary>
+      <summary>Enter coordinates or landmark</summary>
       <div className="stack">
         <label>Latitude<input type="number" min={-90} max={90} step="any" value={value.latitude} onChange={e => set({...value, latitude: e.target.value})}/></label>
         <label>Longitude<input type="number" min={-180} max={180} step="any" value={value.longitude} onChange={e => set({...value, longitude: e.target.value})}/></label>
-        <label>Address (optional)<input maxLength={250} value={value.address} onChange={e => set({...value, address: e.target.value})}/></label>
         <label>Landmark (optional)<input maxLength={150} value={value.landmark} onChange={e => set({...value, landmark: e.target.value})}/></label>
       </div>
     </details>
@@ -108,7 +142,7 @@ export function ResourceFields<T extends Resource>({value, set, label, categoryL
   };
   return <>
     <label>{categoryLabel}<select value={value.category} onChange={e => set({...value, category: e.target.value, name: e.target.value})}>
-      {categories.map(category => <option key={category}>{category}</option>)}
+      {categories.filter(category => categoryLabel !== 'What do you need?' || category !== 'Volunteering').map(category => <option key={category}>{category}</option>)}
     </select></label>
     <label>{label}<input maxLength={150} value={value.name} onChange={e => set({...value, name: e.target.value})}/></label>
     <div className="line"><b>Quantity</b><Count value={value.quantity} max={10000} onChange={quantity => set({...value, quantity})}/></div>

@@ -5,7 +5,8 @@ import {Art,Heading,CTA,Choices,Count,Progress,Row,useApp} from './shared';
 
 import {api,formatTime,signOut,type Allocation,type AssistantReply,type ImpactData,type Need,type Preferences,type Profile as ProfileData} from './api';
 import {Status,useAction,useLive,useProfile,useRemote} from './live';
-import {LiveNeedCard,requestTitle} from './live-ui';
+import {LiveNeedCard,requestTitle,StateCityFields} from './live-ui';
+import {stateForCity} from './india-locations';
 import VoiceInput from './VoiceInput';
 import {certificatePdf,createCertificate} from './certificate';
 
@@ -241,7 +242,8 @@ export function Certificate(){
   </>;
 }
 export function Profile(){
-  const {signedIn}=useLive();
+  const {signedIn,syncSession,setDraft}=useLive();
+  const go=useNavigate();
   const result=useProfile();
   const requests=useRemote<Need[]>(signedIn?'/requests':null);
   const profile=result.data;
@@ -252,6 +254,7 @@ export function Profile(){
       {!signedIn&&<CTA to="/signin?next=%2Fprofile">Sign in</CTA>}
       {profile&&<ProfileEditor key={profile.id} profile={profile}/>}
       <Link className="points" to="/rewards"><Heart/> <b>My rewards</b> ?</Link><Row to="/settings" title="Settings"/><Row to="/notifications" title="Notifications"/>
+      {signedIn&&<button className="btn secondary" onClick={()=>{signOut();setDraft(null);syncSession();go('/signin',{replace:true})}}>Logout</button>}
     </div><div className="panel stack">
       {[['My requests','/my-requests'],['My donations','/donations/track'],['My commitments','/commitment'],['Community impact','/impact'],['NGO dashboard','/ngo']].map(([title,path])=><Row key={path} to={path} title={title}/>)}
       <button className="inline" onClick={()=>setShowSaved(value=>!value)}>Saved requests ({profile?.saved.length||0})</button>
@@ -266,15 +269,16 @@ function ProfileEditor({profile}:{profile:ProfileData}){
   const [editing,setEditing]=useState(false);
   const [name,setName]=useState(profile.name);
   const [city,setCity]=useState(profile.city);
+  const [state,setState]=useState(profile.state||stateForCity(profile.city));
   const [phone,setPhone]=useState(profile.phone);
   const action=useAction();
   if(!editing)return <button className="inline" onClick={()=>setEditing(true)}>Edit profile</button>;
   return <form className="stack" onSubmit={async e=>{
     e.preventDefault();
-    if(await action.run('/profile','PATCH',{name,city,phone}))setEditing(false);
+    if(await action.run('/profile','PATCH',{name,state,city,phone}))setEditing(false);
   }}>
     <label>Name<input value={name} onChange={e=>setName(e.target.value)} required maxLength={100}/></label>
-    <label>City or locality<input value={city} onChange={e=>setCity(e.target.value)} maxLength={100}/></label>
+    <StateCityFields state={state} city={city} set={(state,city)=>{setState(state);setCity(city)}}/>
     <label>Contact number (optional)<input type="tel" value={phone} onChange={e=>setPhone(e.target.value)} maxLength={100}/></label>
     <Status error={action.error}/><button className="btn" disabled={action.pending}>Save profile</button>
   </form>;
@@ -309,15 +313,15 @@ export function Notifications(){
   </section></>;
 }
 export function Settings(){
-  const {signedIn,syncSession}=useLive();
+  const {signedIn,syncSession,setDraft}=useLive();
   const {data:profile}=useProfile();
   const go=useNavigate();
   const action=useAction();
   const [section,set]=useState('');
-  const prefs:Preferences={language:'English',radius:'5 km',voice:'Hindi + English',nearby:true,messages:true,rewards:false,...profile?.preferences};
+  const prefs:Preferences={language:'English',radius:'All',voice:'Hindi + English',nearby:true,messages:true,rewards:false,...profile?.preferences};
   return <><Heading title="Settings" back="/profile"/><div className="split"><div className="panel stack">
     <h2>Preferences</h2>
-    {([['language','Language',['English','Hindi']],['radius','Search radius',['1 km','2 km','5 km','10 km']],['voice','Voice input',['Hindi + English','English','Hindi']]] as const).map(([key,label,options])=>
+    {([['language','Language',['English','Hindi']],['radius','Search radius',['All','1 km','2 km','5 km','10 km','20 km','50 km','100 km']],['voice','Voice input',['Hindi + English','English','Hindi']]] as const).map(([key,label,options])=>
       <label key={key}>{label}<select value={prefs[key]} disabled={action.pending} onChange={e=>void action.run('/profile','PATCH',{preferences:{[key]:e.target.value}})}>{options.map(option=><option key={option}>{option}</option>)}</select></label>)}
     <h3>Alerts</h3>{([['nearby','Nearby requests'],['messages','Chat messages'],['rewards','Rewards']] as const).map(([key,label])=>
       <label className="fact" key={key}>{label}<input type="checkbox" checked={prefs[key]} disabled={action.pending} onChange={e=>void action.run('/profile','PATCH',{preferences:{[key]:e.target.checked}})}/></label>)}
@@ -325,6 +329,6 @@ export function Settings(){
     </div><div className="panel stack"><h2>Account</h2>
     {['Privacy','Blocked users','Help and support'].map(label=><button className="row" key={label} onClick={()=>set(label)}>{label} ?</button>)}
     {section&&<p className="notice">{section==='Privacy'?'Public requests show the area. Exact locations and contact details are restricted.':section==='Blocked users'?'There are no blocked accounts in this profile.':'Use Nearby to find requests or Offer Help to donate.'}</p>}
-    {signedIn?<button className="btn secondary" onClick={()=>{signOut();syncSession();go('/signin')}}>Sign out</button>:<CTA secondary to="/signin">Sign in</CTA>}
+    {signedIn?<button className="btn secondary" onClick={()=>{signOut();setDraft(null);syncSession();go('/signin',{replace:true})}}>Logout</button>:<CTA secondary to="/signin">Sign in</CTA>}
   </div></div></>;
 }

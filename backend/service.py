@@ -100,7 +100,7 @@ class Community:
 
     def profile_record(self, owner):
         return record('profile', id=owner, name=self.user.get('name', ''), email=self.user.get('email', ''),
-                      city='', phone='', preferences={}, saved=[])
+                      state='', city='', phone='', preferences={}, saved=[])
 
     def update_profile(self, data, token):
         owner = self.user_id()
@@ -111,14 +111,14 @@ class Community:
             value = value.copy()
             if not value['email'] and self.user.get('email'):
                 value['email'] = self.user['email']
-            for name in ('name', 'city', 'phone'):
+            for name in ('name', 'state', 'city', 'phone'):
                 if name in data:
                     value[name] = text(data, name, 100, name == 'name')
             if 'preferences' in data:
                 preferences = data['preferences']
                 if not isinstance(preferences, dict):
                     raise Problem(400, 'Preferences must be an object.')
-                options = {'language': {'English', 'Hindi'}, 'radius': {'1 km', '2 km', '5 km', '10 km'},
+                options = {'language': {'English', 'Hindi'}, 'radius': {'All', '1 km', '2 km', '5 km', '10 km', '20 km', '50 km', '100 km'},
                            'voice': {'Hindi + English', 'English', 'Hindi'}}
                 for key, setting in preferences.items():
                     if key in options and (not isinstance(setting, str) or setting not in options[key]):
@@ -151,7 +151,7 @@ class Community:
             loc = location(data)
             request = record('request', reporterId=reporter, beneficiary=beneficiary,
                              description=text(data, 'description', 2000), location=loc,
-                             requiredBy=timestamp(data, 'requiredBy'), availability=text(data, 'availability', 250),
+                             requiredBy=timestamp(data, 'requiredBy'), availability=text(data, 'availability', 250, False),
                              contact=text(data, 'contact', 250, False), shelter=text(data, 'shelter', 250, False),
                              urgent=data.get('urgent') is True, organisationId=None,
                              beneficiaryCount=integer(data, 'beneficiaryCount') if data.get('beneficiaryCount') is not None else None)
@@ -210,8 +210,8 @@ class Community:
         origin = coordinates(query) if 'latitude' in query or 'longitude' in query else None
         owner = self.user_id() if query.get('mine') == 'true' else None
         try:
-            radius = int(query.get('radius', 10))
-            if not 1 <= radius <= 100:
+            radius = None if query.get('radius') == 'all' else int(query.get('radius', 10))
+            if radius is not None and not 1 <= radius <= 100:
                 raise ValueError()
         except (ValueError, TypeError) as exc:
             raise Problem(400, 'Radius must be between 1 and 100 km.') from exc
@@ -231,7 +231,7 @@ class Community:
                                                 for item_id in request['itemIds']])
             if query.get('active') == 'true' and value['fulfilled']:
                 continue
-            if km is not None and km > radius:
+            if km is not None and radius is not None and km > radius:
                 continue
             if query.get('category') and not any(item['category'] == query['category'] for item in value['items']):
                 continue
@@ -254,7 +254,7 @@ class Community:
             value = old.copy()
             for name, length in [('description', 2000), ('availability', 250), ('contact', 250), ('shelter', 250)]:
                 if name in data:
-                    value[name] = text(data, name, length, name in {'description', 'availability'})
+                    value[name] = text(data, name, length, name == 'description')
             if 'requiredBy' in data:
                 value['requiredBy'] = timestamp(data, 'requiredBy')
             if 'urgent' in data:
@@ -351,8 +351,8 @@ class Community:
     def nearby_offers(self, query):
         origin = coordinates(query) if 'latitude' in query or 'longitude' in query else None
         try:
-            radius = int(query.get('radius', 10))
-            if not 1 <= radius <= 100:
+            radius = None if query.get('radius') == 'all' else int(query.get('radius', 10))
+            if radius is not None and not 1 <= radius <= 100:
                 raise ValueError()
         except (ValueError, TypeError) as exc:
             raise Problem(400, 'Radius must be between 1 and 100 km.') from exc
@@ -361,7 +361,7 @@ class Community:
             if not offer['available'] or offer['status'] != 'listed' or offer['availableUntil'] < datetime.now(timezone.utc).isoformat():
                 continue
             loc = public_location(offer['location'])
-            if (query.get('category') and query['category'] != offer['category']) or (origin and distance(origin, loc) > radius):
+            if (query.get('category') and query['category'] != offer['category']) or (origin and radius is not None and distance(origin, loc) > radius):
                 continue
             rows.append({**{key: offer[key] for key in ('id', 'name', 'category', 'available')}, 'location': loc})
         return sorted(rows, key=lambda row: row['id'])[:150]

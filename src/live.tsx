@@ -107,7 +107,10 @@ export function Status({loading, error}: {loading?: boolean; error?: string}) {
   return loading ? <p className="notice" role="status">Loading…</p> : null;
 }
 
-export function useNearby(radius: number, category?: string, filters?: {priority: string; beneficiary: string; outstanding: boolean}) {
+export type NearbyRadius = number | 'all';
+export const nearbyRadii = [1, 2, 5, 10, 20, 50, 100] as const;
+
+export function useNearby(radius: NearbyRadius, category?: string, filters?: {priority: string; beneficiary: string; outstanding: boolean}) {
   const [origin, setOrigin] = useState<{latitude: number; longitude: number}>();
   const [locationError, setLocationError] = useState('');
   const params = new URLSearchParams({radius: String(radius)});
@@ -119,7 +122,8 @@ export function useNearby(radius: number, category?: string, filters?: {priority
     params.set('latitude', String(origin.latitude));
     params.set('longitude', String(origin.longitude));
   }
-  const result = useRemote<Need[]>('/requests/nearby?' + params);
+  const needsLocation = radius !== 'all' && !origin;
+  const result = useRemote<Need[]>(needsLocation ? null : '/requests/nearby?' + params);
   function locate() {
     setLocationError('');
     if (!navigator.geolocation) {
@@ -129,5 +133,5 @@ export function useNearby(radius: number, category?: string, filters?: {priority
     navigator.geolocation.getCurrentPosition(({coords}) => setOrigin({latitude: coords.latitude, longitude: coords.longitude}),
       () => setLocationError('Could not access your location. Check your browser permissions.'), {timeout: 10000});
   }
-  return {...result, origin, locate, locationError};
+  return {...result, origin, locate, locationError, needsLocation};
 }

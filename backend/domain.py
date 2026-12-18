@@ -71,11 +71,12 @@ def location(data):
         raise Problem(400, 'Location is required.')
     value = data['location']
     return {**coordinates(value), 'area': text(value, 'area'), 'city': text(value, 'city'),
+            'state': text(value, 'state', 150, False),
             'address': text(value, 'address', 250, False), 'landmark': text(value, 'landmark', 150, False)}
 
 
 def public_location(value):
-    return {'area': value['area'], 'city': value['city'],
+    return {'area': value['area'], 'city': value['city'], **({'state': value['state']} if value.get('state') else {}),
             'latitude': round(value['latitude'], 2), 'longitude': round(value['longitude'], 2)}
 
 
