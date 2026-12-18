@@ -23,3 +23,4 @@ Contributions are welcome. Before making changes:
 ## License
 
 Add a license for the project if you plan to distribute or collaborate on it publicly.
+See [the frontend guide](FRONTEND.md) for local setup and preview features.
