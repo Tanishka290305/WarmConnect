@@ -1,6 +1,6 @@
-import {createContext,useContext,type ReactNode} from 'react';
+import {createContext,useContext,useRef,useState,type ReactNode} from 'react';
 import {Link} from 'react-router-dom';
-import {ArrowUpRight,ArrowLeft,Heart,Plus,Minus} from 'lucide-react';
+import {ArrowUpRight,ArrowLeft,Heart,Plus,Minus,Camera} from 'lucide-react';
 
 export const Store=createContext<{notify:(msg:string)=>void}>({notify:()=>{}});
 export const useApp=()=>useContext(Store);
@@ -12,5 +12,47 @@ export function Count({value,max=100,min=1,onChange}:{value:number,max?:number,m
 export function Choices({items,value,set}:{items:string[],value:string,set:(v:string)=>void}){return <div className="choices">{items.map(x=><button key={x} aria-pressed={x===value} className={x===value?'chosen':''} onClick={()=>set(x)}>{x}</button>)}</div>}
 export function Progress({done,total}:{done:number,total:number}){return <div className="progress"><i style={{width:Math.min(100,100*done/total)+'%'}}/></div>}
 export function Row({to,title,detail}:{to:string,title:string,detail?:string}){return <Link className="row" to={to}><span><strong>{title}</strong>{detail&&<small>{detail}</small>}</span><ArrowUpRight size={18}/></Link>}
-export function PhotoInput({set,label='Add photo',disabled=false}:{set:(v:string)=>void;label?:string;disabled?:boolean}){const {notify}=useApp();return <label className="upload">{label} <input type="file" accept="image/jpeg,image/png,image/webp" disabled={disabled} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;if(!['image/jpeg','image/png','image/webp'].includes(file.type)||!file.size||file.size>800000){notify('Choose a JPEG, PNG, or WebP image smaller than 800 KB.');return}const reader=new FileReader();reader.onload=()=>set(String(reader.result));reader.onerror=()=>notify('Could not read this photo. Choose another file.');reader.readAsDataURL(file)}}/></label>}
+const photoMaxBytes=800000;
+
+async function resizePhoto(file:File):Promise<Blob>{
+  const image=await createImageBitmap(file);
+  try{
+    const scale=Math.min(1,1024/Math.max(image.width,image.height));
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.max(1,Math.round(image.width*scale));
+    canvas.height=Math.max(1,Math.round(image.height*scale));
+    const context=canvas.getContext('2d');
+    if(!context)throw new Error('Could not resize photo.');
+    context.fillStyle='#fff';
+    context.fillRect(0,0,canvas.width,canvas.height);
+    context.drawImage(image,0,0,canvas.width,canvas.height);
+    const resized=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/jpeg',0.75));
+    if(!resized||resized.size>photoMaxBytes)throw new Error('Could not resize photo.');
+    return resized;
+  }finally{image.close()}
+}
+
+export function PhotoInput({set,label='Add photo',disabled=false,cardDescription}:{set:(v:string)=>void;label?:string;disabled?:boolean;cardDescription?:string}){
+  const {notify}=useApp();
+  const input=useRef<HTMLInputElement>(null);
+  const [preparing,setPreparing]=useState(false);
+  const fileInput=<input ref={input} type="file" accept="image/jpeg,image/png,image/webp" hidden={Boolean(cardDescription)} disabled={disabled||preparing} onChange={async e=>{
+    const file=e.target.files?.[0];e.target.value='';if(!file)return;
+    if(!['image/jpeg','image/png','image/webp'].includes(file.type)||!file.size||(!cardDescription&&file.size>photoMaxBytes)){
+      notify(cardDescription?'Choose a JPEG, PNG, or WebP image.':'Choose a JPEG, PNG, or WebP image smaller than 800 KB.');return;
+    }
+    setPreparing(true);
+    try{
+      const photo=file.size>photoMaxBytes?await resizePhoto(file):file;
+      const data=await new Promise<string>((resolve,reject)=>{
+        const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=reject;reader.readAsDataURL(photo);
+      });
+      set(data);
+    }catch{notify('Could not read this photo. Choose another file.')}finally{setPreparing(false)}
+  }}/>;
+  return cardDescription?<><button type="button" className="photo-card" aria-label={preparing?'Preparing photo…':label} disabled={disabled||preparing} onClick={()=>input.current?.click()}>
+    <span className="photo-card-icon"><Camera size={24}/></span>
+    <strong>{preparing?'Preparing photo…':label}</strong><small>{cardDescription}</small>
+  </button>{fileInput}</>:<label className="upload">{label} {fileInput}</label>;
+}
 

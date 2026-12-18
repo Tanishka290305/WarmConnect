@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -215,7 +216,13 @@ class Community:
         return value
 
     def get_request(self, identifier):
-        return self.request_view(self.require('request', identifier), include_weather=True)
+        request = self.require('request', identifier)
+        value = self.request_view(request, include_weather=True)
+        contact = request.get('contact', '')
+        if self.user.get('sub') and re.fullmatch(r'\+?[0-9][0-9 ().-]*', contact):
+            if 7 <= len(re.sub(r'\D', '', contact)) <= 15:
+                value['contactPhone'] = contact
+        return value
 
     def request_photo(self, identifier):
         self.coordination(identifier)
@@ -315,11 +322,11 @@ class Community:
             if not isinstance(inputs, list) or not 1 <= len(inputs) <= MAX_ITEMS or any(not isinstance(item, dict) for item in inputs):
                 raise Problem(400, f'Provide between 1 and {MAX_ITEMS} donation items.')
             loc = location(data)
-            available_from = timestamp(data, 'availableFrom')
-            available_until = timestamp(data, 'availableUntil')
-            if available_from >= available_until:
+            available_from = optional_timestamp(data, 'availableFrom')
+            available_until = optional_timestamp(data, 'availableUntil')
+            if available_from and available_until and available_from >= available_until:
                 raise Problem(400, 'Availability must end after it starts.')
-            delivery = text(data, 'delivery', 20)
+            delivery = text(data, 'delivery', 20) if 'delivery' in data else 'pickup'
             if delivery not in {'personal', 'drop_off', 'pickup'}:
                 raise Problem(400, 'Select a delivery preference.')
             organisation_id = text(data, 'organisationId', 64, False)
@@ -336,8 +343,8 @@ class Community:
             offers = []
             for item in inputs:
                 total = integer(item, 'quantity')
-                condition = text(item, 'condition', 40)
-                if condition not in {'New', 'Gently used'}:
+                condition = text(item, 'condition', 40, False) or None
+                if condition and condition not in {'New', 'Gently used'}:
                     raise Problem(400, 'Select a supported item condition.')
                 offers.append(record('offer', batchId=batch['id'], donorId=donor, total=total, available=total, delivered=0,
                                      condition=condition, category=category(item), name=text(item, 'name'),
@@ -392,7 +399,8 @@ class Community:
             raise Problem(400, 'Radius must be between 1 and 100 km.') from exc
         rows = []
         for offer in self.store.list('offer'):
-            if not offer['available'] or offer['status'] != 'listed' or offer['availableUntil'] < datetime.now(timezone.utc).isoformat():
+            if (not offer['available'] or offer['status'] != 'listed'
+                    or (offer.get('availableUntil') and offer['availableUntil'] < datetime.now(timezone.utc).isoformat())):
                 continue
             loc = public_location(offer['location'])
             if query.get('city') and loc['city'].casefold() != query['city'].strip().casefold():
@@ -417,7 +425,8 @@ class Community:
         deadline = request.get('requiredBy')
         if offer['category'] != item['category'] or (deadline and deadline < now):
             return False
-        if not collected and (offer['availableUntil'] < now or (deadline and offer['availableFrom'] > deadline)):
+        if not collected and ((offer.get('availableUntil') and offer['availableUntil'] < now)
+                              or (deadline and offer.get('availableFrom') and offer['availableFrom'] > deadline)):
             return False
         if offer['location']['city'].casefold() != request['location']['city'].casefold():
             return False
@@ -426,8 +435,8 @@ class Community:
 
         if offer['category'] in {'Clothes', 'Animal bedding', 'Food', 'Shelter'}:
             requested_name = normalise(item['name'])
-            general_food_request = item['category'] == 'Food' and requested_name == 'food'
-            if not general_food_request and normalise(offer['name']) != requested_name:
+            general_request = item['category'] in {'Food', 'Clothes'} and requested_name == normalise(item['category'])
+            if not general_request and normalise(offer['name']) != requested_name:
                 return False
         if item['specifications'] and normalise(item['specifications']) != normalise(offer['specifications']):
             return False
@@ -508,8 +517,8 @@ class Community:
 
     def create_allocations(self, data, token):
         subject = self.user_id()
-        delivery_time = timestamp(data, 'deliveryTime')
         offer_id = text(data, 'offerId', 64, False)
+        delivery_time = timestamp(data, 'deliveryTime') if offer_id else optional_timestamp(data, 'deliveryTime')
         plans = data.get('allocations', [data])
         if (not isinstance(plans, list) or not 1 <= len(plans) <= MAX_ITEMS
                 or any(not isinstance(plan, dict) for plan in plans)):
@@ -529,7 +538,8 @@ class Community:
                 self.authorise_offer(offer)
                 if offer['available'] < sum(quantities.values()):
                     raise Problem(409, 'The offer has fewer items available.', offerAvailable=offer['available'])
-                if offer['delivery'] == 'personal' and not offer['availableFrom'] <= delivery_time <= offer['availableUntil']:
+                if offer['delivery'] == 'personal' and ((offer.get('availableFrom') and delivery_time < offer['availableFrom'])
+                                                        or (offer.get('availableUntil') and delivery_time > offer['availableUntil'])):
                     raise Problem(400, 'Choose a delivery time in the offer availability window.')
                 changes.append(({**offer, 'available': offer['available'] - sum(quantities.values())}, offer))
             for identifier, quantity in quantities.items():
@@ -542,7 +552,7 @@ class Community:
                 if quantity > line['outstanding']:
                     raise Problem(409, 'Fewer items are available to pledge. Review the updated quantity.',
                                   itemId=identifier, outstanding=line['outstanding'])
-                if request.get('requiredBy') and delivery_time > request['requiredBy']:
+                if delivery_time and request.get('requiredBy') and delivery_time > request['requiredBy']:
                     raise Problem(400, 'Choose a delivery time before the request deadline.')
                 if offer and not self.compatible(offer, line, request):
                     raise Problem(409, 'The offer is incompatible with this request.')

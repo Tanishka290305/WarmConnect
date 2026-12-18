@@ -2,23 +2,57 @@ import {useEffect,useRef,useState} from 'react';
 import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
 import {ArrowRight,MapPin,Check,Package,Clock} from 'lucide-react';
 import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput} from './shared';
-import {categories,formatTime,message,uploadMedia,type Allocation,type AssistantReply,type DemandGroup,type Location,type Match,type NearbyOffer,type Need,type Offer,type OfferResource,type Opportunity,type Organisation,type RequestInput,type Resource} from './api';
+import {categories,formatTime,message,uploadMedia,type Allocation,type AssistantReply,type DemandGroup,type Location,type Match,type NearbyOffer,type Need,type Offer,type Opportunity,type Organisation,type RequestInput,type Resource} from './api';
 import {Status,useAction,useAssistantPageContext,useCityCenter,useLive,useNearby,useProfile,useRemote} from './live';
-import {blankLocation,formatLocation,LiveNeedCard,localInputTime,LocationFields,NearbyRadiusSelect,requestImage,requestTitle,ResourceFields,SaveRequest,toIso,validLocation,type LocationDraft} from './live-ui';
+import {blankLocation,formatLocation,LiveNeedCard,localInputTime,LocationFields,NearbyRadiusSelect,requestImage,requestTitle,SaveRequest,toIso,validLocation,type LocationDraft} from './live-ui';
 import {stateForCity} from './india-locations';
 import type {MapPoint} from './CommunityMap';
 import LazyMap from './LazyMap';
 import VoiceInput from './VoiceInput';
 import {addressAt,browserLocation,browsingCity,searchRadii,type Coordinates} from './places';
 
-function PhotoPanel({image,title,sub}:{image:string,title:string,sub?:string}){
-  return <aside className="photo-panel"><Art name={image} alt={title}/><div><h2>{title}</h2>{sub&&<p>{sub}</p>}</div></aside>;
+function PhotoPanel({image,title,sub,photoUpload}:{image?:string,title:string,sub?:string,photoUpload?:{photo:string;set:(value:string)=>void;description?:string;disabled?:boolean}}){
+  return <aside className="photo-panel">
+    {image&&<Art name={image} alt={title}/>}
+    <div><h2>{title}</h2>{sub&&<p>{sub}</p>}{photoUpload&&<div className="request-photo-actions">
+      <PhotoInput cardDescription={photoUpload.description||'Helps helpers know what to bring'} label={photoUpload.photo?'Change photo':'Take a photo'} set={photoUpload.set} disabled={photoUpload.disabled}/>
+      {photoUpload.photo&&<button type="button" className="inline" disabled={photoUpload.disabled} onClick={()=>photoUpload.set('')}>Remove photo</button>}
+    </div>}</div>
+  </aside>;
 }
 
 type Extraction={summary:string;questions:string[];beneficiary?:string;locationHint?:string;items:(Omit<Resource,'quantity'>&{quantity:number|null})[]};
 const beneficiaryTypes=['Myself','My family','Someone else','Animal','Organisation or community'];
-const requestResource:Resource={category:'Blankets',name:'Blankets',quantity:1};
-const offerResource:OfferResource={category:'Clothes',name:'',quantity:1,condition:'Gently used'};
+const requestCategories=[
+  {category:'Blankets',label:'Blanket'},
+  {category:'Food',label:'Food'},
+  {category:'Clothes',label:'Clothes'},
+  {category:'Animal assistance',label:'Animal assistance'},
+  {category:'Medical assistance',label:'Medical'},
+];
+type RequestItem={category:string;quantity:number};
+const requestResource:RequestItem={category:'Blankets',quantity:1};
+const donationCategories=[
+  {category:'Clothes',label:'Clothes'},
+  {category:'Food',label:'Food'},
+  {category:'Blankets',label:'Blankets'},
+  {category:'Animal assistance',label:'Animal Assistance'},
+  {category:'Medical assistance',label:'Medical'},
+];
+const donationResource:RequestItem={category:'Clothes',quantity:1};
+
+function validPhone(value:string){
+  const phone=value.trim();
+  const digits=phone.replace(/\D/g,'').length;
+  return /^\+?[0-9][0-9 ().-]*$/.test(phone)&&digits>=7&&digits<=15;
+}
+
+function requestItems(resources:readonly {category:string;quantity:number|null}[]):RequestItem[]{
+  return resources.map(item=>({
+    category:requestCategories.some(choice=>choice.category===item.category)?item.category:'',
+    quantity:item.quantity??0,
+  }));
+}
 
 type OptionalRequestDetails={requiredBy:string;beneficiaryCount:string;additionalInfo:string};
 
@@ -44,7 +78,7 @@ function OptionalRequestFields({value,set}:{value:OptionalRequestDetails;set:(va
   </details>;
 }
 
-export function RequestForm({report=false}:{report?:boolean}){
+export function RequestForm(){
   const {draft,setDraft}=useLive();
   const {data:profile}=useProfile();
   const go=useNavigate();
@@ -52,11 +86,10 @@ export function RequestForm({report=false}:{report?:boolean}){
   const {state}=useLocation();
   const assistant=(state?.assistant as AssistantReply|undefined)?.draft;
   const editing=params.has('edit')?draft:null;
-  const [who,setWho]=useState(editing?.beneficiary || assistant?.beneficiary || (report?'Someone else':'My family'));
-  const [items,setItems]=useState<Resource[]>(()=>{
-    const resources=editing?.items || assistant?.items.map(item=>({...item,quantity:item.quantity??0})) || [];
-    const supported=resources.filter(item=>item.category!=='Volunteering');
-    return supported.length?supported:[requestResource];
+  const [who,setWho]=useState(editing?.beneficiary || assistant?.beneficiary || 'My family');
+  const [items,setItems]=useState<RequestItem[]>(()=>{
+    const resources=editing?.items || assistant?.items || [];
+    return resources.length?requestItems(resources):[requestResource];
   });
   const [loc,setLoc]=useState<LocationDraft>(editing?{...editing.location,address:editing.location.address||editing.location.area,state:editing.location.state||stateForCity(editing.location.city),latitude:String(editing.location.latitude),longitude:String(editing.location.longitude)}:{...blankLocation,address:assistant?.locationHint||'',city:profile?.city || '',state:profile?.state||stateForCity(profile?.city)});
   const [desc,setDesc]=useState(editing?.description || assistant?.summary || '');
@@ -64,17 +97,21 @@ export function RequestForm({report=false}:{report?:boolean}){
   const [optional,setOptional]=useState(()=>optionalRequestDetails(editing));
   const [contact,setContact]=useState(editing?.contact || profile?.phone || '');
   const [photo,setPhoto]=useState<string>(editing?state?.photo||'':'');
-  const [ai,setAI]=useState<Extraction|undefined>(assistant||undefined);
   const [error,setError]=useState('');
   const extraction=useAction();
+
+  function updateItem(index:number,changes:Partial<RequestItem>){
+    setItems(current=>current.map((item,i)=>i===index?{...item,...changes}:item));
+  }
 
   function review(){
     try {
       if(!desc.trim())throw new Error('Describe the need before reviewing.');
-      if(!contact.trim())throw new Error('Enter a private contact for coordination before reviewing.');
-      if(items.some(item=>!item.name.trim()||item.quantity<1))throw new Error('Enter a name and positive quantity for each item.');
-      const body:RequestInput={beneficiary:who,items,description:desc,urgent:urg,
-        location:validLocation(loc),contact,...checkedOptionalDetails(optional)};
+      if(!validPhone(contact))throw new Error('Enter a valid contact phone number before reviewing.');
+      if(items.some(item=>!item.category))throw new Error('Choose what you need for each item.');
+      if(items.some(item=>!Number.isInteger(item.quantity)||item.quantity<1||item.quantity>10000))throw new Error('Enter a whole-number quantity from 1 to 10,000 for each item.');
+      const body:RequestInput={beneficiary:who,items:items.map(item=>({...item,name:item.category})),description:desc,urgent:urg,
+        location:validLocation(loc),contact:contact.trim(),...checkedOptionalDetails(optional)};
       if(!extraction.requireSignIn())return;
       setDraft(body);
       go('/review',{state:{photo}});
@@ -86,32 +123,35 @@ export function RequestForm({report=false}:{report?:boolean}){
   async function extract(){
     const result=await extraction.run<Extraction>('/ai/extract','POST',{text:desc,mode:'request'},false);
     if(!result)return;
-    setAI(result);
     if(result.beneficiary&&beneficiaryTypes.includes(result.beneficiary))setWho(result.beneficiary);
     if(result.locationHint)setLoc(current=>current.address?current:{...current,address:result.locationHint!});
-    const supported=result.items.filter(item=>item.category!=='Volunteering');
-    if(supported.length)setItems(supported.map(item=>({...item,quantity:item.quantity??0})));
+    if(result.items.length)setItems(requestItems(result.items));
   }
 
   return <><Heading title="Request help" sub="Get help for yourself, your family, or someone in your community."/>
-    <div className="split"><PhotoPanel image={photo||'family'} title="Winter essentials"/><section className="panel stack">
+    <div className="split"><PhotoPanel image={photo||'family'} title="Winter essentials" photoUpload={{photo,set:setPhoto}}/><section className="panel stack">
       <h3>Who needs help?</h3><Choices items={beneficiaryTypes} value={who} set={setWho}/>
-      <label>Describe the need<textarea maxLength={2000} value={desc} placeholder="What would help, and where?" onChange={e=>setDesc(e.target.value)}/></label>
-      <VoiceInput onText={value=>setDesc(value.slice(0,2000))}/>
-      <button className="btn secondary" disabled={!desc.trim()||extraction.pending} onClick={()=>void extract()}>{extraction.pending?'Preparing draft…':'Prepare draft with AI'}</button>
+      <div className="request-description">
+        <label>Describe the need<textarea maxLength={2000} value={desc} placeholder="What would help, and where?" onChange={e=>setDesc(e.target.value)}/></label>
+        <VoiceInput iconOnly onText={value=>setDesc(value.slice(0,2000))}/>
+      </div>
+      <button className="btn secondary" disabled={!desc.trim()||extraction.pending} onClick={()=>void extract()}>{extraction.pending?'Filling automatically…':'Fill it automatically with AI'}</button>
       <Status error={extraction.error}/>
-      {ai&&<div className="notice"><p>{ai.summary}</p>{ai.questions.map(question=><p key={question}>{question}</p>)}<p>Review and correct the details before posting.</p></div>}
       {items.map((item,index)=><section className="stack" key={index}>
-        <ResourceFields value={item} label="Resource name" set={next=>setItems(current=>current.map((value,i)=>i===index?next:value))}/>
+        <h3>What do you need?</h3>
+        <div className="choices request-categories" role="group" aria-label="What do you need?">
+          {requestCategories.map(({category,label})=><button key={category} type="button" aria-pressed={category===item.category} className={category===item.category?'chosen':''} onClick={()=>updateItem(index,{category})}>{label}</button>)}
+        </div>
+        <label className="line quantity-field">Quantity<input type="number" inputMode="numeric" min={1} max={10000} step={1} required value={item.quantity||''} onChange={e=>updateItem(index,{quantity:e.target.valueAsNumber||0})}/></label>
         {items.length>1&&<button className="inline" onClick={()=>setItems(current=>current.filter((_,i)=>i!==index))}>Remove item</button>}
       </section>)}
       <button className="inline" disabled={items.length>=15} onClick={()=>setItems(current=>[...current,requestResource])}>Add another item</button>
       <LocationFields value={loc} set={setLoc}/>
       <OptionalRequestFields value={optional} set={setOptional}/>
-      <label>Private contact for coordination (required)<input required maxLength={250} placeholder="Phone number or email" value={contact} onChange={e=>setContact(e.target.value)}/></label>
+      <label>Contact phone number (required)<input type="tel" autoComplete="tel" required maxLength={40} placeholder="Phone number" value={contact} onChange={e=>setContact(e.target.value)}/></label>
+      <small>Signed-in users can see this number in your request details.</small>
       <label className="check"><input type="checkbox" checked={urg} onChange={e=>setUrg(e.target.checked)}/> Urgent request</label>
       {items.some(item=>['Medical assistance','Animal assistance'].includes(item.category))&&<p className="notice">Seek appropriate professional care for medical needs or injured animals.</p>}
-      <PhotoInput set={setPhoto}/>{photo&&<><Art className="thumb" name={photo}/><button className="inline" onClick={()=>setPhoto('')}>Remove photo</button></>}
       <Status error={error}/><button className="btn" onClick={review}>Review request<ArrowRight size={17}/></button>
     </section></div></>;
 }
@@ -128,7 +168,7 @@ export function Review(){
   if(!draft)return <><Heading title="Review request" back="/request"/><p className="notice">Start a request to review it here.</p><CTA to="/request">Request help</CTA></>;
   const d=draft;
   const back='/request';
-  const facts:Record<string,string>={Beneficiary:d.beneficiary,Location:formatLocation(d.location,true),Urgency:d.urgent?'High':'Normal','Private contact':d.contact};
+  const facts:Record<string,string>={Beneficiary:d.beneficiary,Location:formatLocation(d.location,true),Urgency:d.urgent?'High':'Normal','Contact phone number':d.contact};
   if(d.requiredBy)facts['Required by']=formatTime(d.requiredBy);
   if(d.beneficiaryCount)facts['Number of beneficiaries']=String(d.beneficiaryCount);
   if(d.additionalInfo)facts['Any other information']=d.additionalInfo;
@@ -280,6 +320,7 @@ export function Discover({map=false,volunteer=false}:{map?:boolean,volunteer?:bo
 
 export function Detail(){
   const {id}=useParams();
+  const {signedIn}=useLive();
   const result=useRemote<Need>(id?'/requests/'+encodeURIComponent(id):null);
   const {data:profile}=useProfile();
   const owned=useRemote<Need[]>(profile?'/profile/requests':null);
@@ -290,18 +331,17 @@ export function Detail(){
   return <><Heading title="Request details" back="/nearby"/><Status {...result}/>
     {need&&<div className="split"><PhotoPanel image={requestImage(need)} title={requestTitle(need)} sub={formatLocation(need.location)}/><div className="panel stack">
       <div className="line"><span className="pill">{need.urgent?'Urgent':need.items[0]?.category}</span><SaveRequest id={need.id}/></div>
-      <h2>{requestTitle(need)}</h2><p>{need.description}</p>
+      <p>{need.description}</p>
+      <div className="fact"><b>Contact phone number</b>{need.contactPhone?<a className="inline" href={'tel:'+need.contactPhone.replace(/[^+0-9]/g,'')}>{need.contactPhone}</a>:signedIn?'Unavailable':<Link className="inline" to={'/signin?next='+encodeURIComponent('/requests/'+need.id)}>Sign in to view</Link>}</div>
       {need.requiredBy&&<p>Required by {formatTime(need.requiredBy)}</p>}
       {need.beneficiaryCount!=null&&<div className="fact"><b>Number of beneficiaries</b>{need.beneficiaryCount}</div>}
       {need.additionalInfo&&<div className="stack"><b>Any other information</b><p>{need.additionalInfo}</p></div>}
-      {need.weather&&<div className="notice">Suggested priority: {need.priority}. Overnight forecast: {need.weather.forecastMinimum}°C. <a href="https://open-meteo.com/">Weather by Open-Meteo</a></div>}
       {need.items.map(item=><div className="stack" key={item.id}><b>{item.name}</b>
         <Progress done={item.delivered} total={item.total}/>
         <div className="fact">{item.delivered} of {item.total} delivered · {item.reserved} pledged<b>{item.outstanding} available</b></div>
       </div>)}
-      <p className="notice">Coordinate with the reporter before you travel.</p>
-      <CTA secondary to={'/requests/'+need.id+'/coordination'}>View coordination details</CTA>
-      {need.items.some(item=>item.outstanding>0)&&<CTA to={'/pledge/'+need.id}>Help personally</CTA>}
+      {need.items.some(item=>item.outstanding>0)&&<><small>Coordinate with the reporter before you travel.</small><CTA to={'/pledge/'+need.id}>Help</CTA></>}
+      {(need.mine||(profile?.organisationId&&profile.organisationId===need.organisationId))&&<Link className="inline" to={'/requests/'+need.id+'/coordination'}>View coordination details</Link>}
       {profile?.organisationId&&!need.organisationId&&<button className="btn secondary" disabled={action.pending} onClick={()=>void action.run('/requests/'+need.id+'/adopt','POST',{})}>Coordinate this request</button>}
       {isReporter&&(!editing?<button className="inline" onClick={()=>setEditing(true)}>Edit request</button>:
         <EditRequest key={need.id} need={need} close={()=>setEditing(false)}/>)}
@@ -312,6 +352,7 @@ export function Detail(){
 
 function EditRequest({need,close}:{need:Need;close:()=>void}){
   const [description,setDescription]=useState(need.description);
+  const [contact,setContact]=useState(need.contactPhone||'');
   const [optional,setOptional]=useState(()=>optionalRequestDetails(need));
   const [urgent,setUrgent]=useState(need.urgent);
   const [itemId,setItemId]=useState(need.items[0]?.id);
@@ -323,12 +364,16 @@ function EditRequest({need,close}:{need:Need;close:()=>void}){
   return <form className="stack" onSubmit={async e=>{
     e.preventDefault();
     try{
+      if((contact.trim()||need.contactPhone)&&!validPhone(contact))throw new Error('Enter a valid contact phone number.');
       const edited=await action.run('/requests/'+need.id,'PATCH',{description,...checkedOptionalDetails(optional),urgent,
+        ...(contact.trim()?{contact:contact.trim()}:{}),
         ...(item&&quantity!==item.total?{itemId:item.id,quantity}:{})});
       if(edited)close();
     }catch(failure){setError(message(failure))}
   }}>
     <label>Description<textarea required maxLength={2000} value={description} onChange={e=>setDescription(e.target.value)}/></label>
+    <label>Contact phone number<input type="tel" autoComplete="tel" maxLength={40} value={contact} onChange={e=>setContact(e.target.value)}/></label>
+    <small>Signed-in users can see this number in your request details.</small>
     <OptionalRequestFields value={optional} set={setOptional}/>
     <label className="check"><input type="checkbox" checked={urgent} onChange={e=>setUrgent(e.target.checked)}/> Urgent request</label>
     {item&&<>
@@ -362,7 +407,7 @@ export function Coordination(){
 }
 
 export function Offer(){
-  return <><Heading title="Offer help" sub="How would you like to help?"/><div className="split">{[['give','Donate supplies','List winter supplies and choose how to get them to people who need them.','/donate'],['deliver','Volunteer','Bring your own supplies directly to someone nearby.','/volunteer']].map(([image,title,description,path])=><Link key={path} to={path} className="offer-card"><Art name={image}/><div><h2>{title} ↗</h2><p>{description}</p></div></Link>)}</div></>;
+  return <><Heading title="Offer help" sub="How would you like to help?"/><div className="split">{[['give','Donate supplies','List supplies for people who need them.','/donate'],['deliver','Volunteer','Bring your own supplies directly to someone nearby.','/volunteer']].map(([image,title,description,path])=><Link key={path} to={path} className="offer-card"><Art name={image}/><div><h2>{title} ↗</h2><p>{description}</p></div></Link>)}</div></>;
 }
 
 export function Donate(){
@@ -371,77 +416,61 @@ export function Donate(){
   const {data:profile}=useProfile();
   const go=useNavigate();
   const action=useAction();
-  const extraction=useAction();
-  const [items,setItems]=useState<OfferResource[]>(assistant?.items.length?assistant.items.map(item=>({...item,quantity:item.quantity??0,condition:'Gently used'})):[offerResource]);
+  const [items,setItems]=useState<RequestItem[]>(assistant?.items.length?requestItems(assistant.items):[donationResource]);
   const [photo,setPhoto]=useState('');
   const [loc,setLoc]=useState({...blankLocation,address:assistant?.locationHint||'',city:profile?.city||'',state:profile?.state||stateForCity(profile?.city)});
-  const [start,setStart]=useState('');
-  const [until,setUntil]=useState('');
-  const [delivery,setDelivery]=useState<Offer['delivery']>('pickup');
-  const [organisationId,setOrganisation]=useState('');
-  const organisations=useRemote<Organisation[]>(delivery!=='personal'?'/organisations':null);
-  const selectedOrganisation=organisations.data?.find(row=>row.id===organisationId);
+  const [addressOpen,setAddressOpen]=useState(false);
   const [contact,setContact]=useState('');
-  const [instructions,setInstructions]=useState('');
-  const [description,setDescription]=useState(assistant?.summary||'');
-  const [ai,setAI]=useState<Extraction>();
+  const [instructions,setInstructions]=useState(assistant?.summary.slice(0,400)||'');
   const [error,setError]=useState('');
   const [uploading,setUploading]=useState(false);
   const [photoKey,setPhotoKey]=useState('');
+
+  function updateItem(index:number,changes:Partial<RequestItem>){
+    setItems(current=>current.map((item,i)=>i===index?{...item,...changes}:item));
+  }
+
   async function submit(){
+    if(items.some(item=>!item.category)){
+      setError('Choose a resource category for each donation.');return;
+    }
+    if(items.some(item=>!Number.isInteger(item.quantity)||item.quantity<1||item.quantity>10000)){
+      setError('Enter a whole-number quantity from 1 to 10,000 for each donation.');return;
+    }
     let location:Location;
-    let availableFrom:string;
-    let availableUntil:string;
     try {
       location=validLocation(loc);
-      availableFrom=toIso(start,'availability start');
-      availableUntil=toIso(until,'availability end');
-      if(availableFrom>=availableUntil)throw new Error('Availability must end after it starts.');
-      if(items.some(item=>!item.name.trim()||item.quantity<1))throw new Error('Enter an item name and quantity for each donation.');
-      if(delivery==='drop_off'&&!organisationId)throw new Error('Choose a participating organisation for drop-off.');
-    }catch(failure){setError(message(failure));return}
+    }catch(failure){setAddressOpen(true);setError(message(failure));return}
     if(!action.requireSignIn())return;
     setError('');
     setUploading(true);
     try{
       const key=photo&&(photoKey||await uploadMedia('/media/photos/upload',await (await fetch(photo)).blob()));
       if(key&&key!==photoKey)setPhotoKey(key);
-      const saved=await action.run<{offers:Offer[]}>('/offers','POST',{items,location,availableFrom,availableUntil,delivery,contact,instructions,photoKey:key||undefined,organisationId:delivery==='personal'?'':organisationId});
+      const saved=await action.run<{offers:Offer[]}>('/offers','POST',{items:items.map(item=>({...item,name:item.category})),location,contact,instructions,photoKey:key||undefined});
       if(saved?.offers.length)go('/donations/track?offer='+saved.offers[0].id);
     }catch(failure){setError(message(failure))}
     finally{setUploading(false)}
   }
 
-  return <><Heading title="Donate supplies" sub="List your available winter supplies." back="/offer"/><div className="split">
-    <PhotoPanel image={photo||'pickup'} title={items[0]?.name||'Winter supplies'} sub={items[0]?.condition}/>
+  return <><Heading title="Donate supplies" sub="List the supplies you can donate." back="/offer"/><div className="split">
+    <PhotoPanel image={photo||undefined} title="Donation photo" photoUpload={{photo,set:value=>{setPhoto(value);setPhotoKey('')},description:'Show the supplies you can donate',disabled:uploading||action.pending}}/>
     <section className="panel stack">
-      <PhotoInput set={value=>{setPhoto(value);setPhotoKey('')}}/>{photo&&<button className="inline" onClick={()=>{setPhoto('');setPhotoKey('')}}>Remove photo</button>}
-      <label>Describe what you can donate<textarea maxLength={2000} value={description} onChange={e=>setDescription(e.target.value)}/></label>
-      <button className="btn secondary" disabled={!description.trim()||extraction.pending} onClick={async()=>{
-        const result=await extraction.run<Extraction>('/ai/extract','POST',{text:description,mode:'offer'},false);
-        if(!result)return;
-        setAI(result);
-        if(result.items.length)setItems(result.items.map(item=>({...item,quantity:item.quantity??0,condition:'Gently used'})));
-      }}>Prepare draft with AI</button><Status error={extraction.error}/>
-      {ai&&<div className="notice"><p>{ai.summary}</p>{ai.questions.map(question=><p key={question}>{question}</p>)}<p>Review the details before listing your donation.</p></div>}
       {items.map((item,index)=><section className="stack" key={index}>
-        <ResourceFields value={item} categoryLabel="Resource category" label="Item" set={next=>setItems(current=>current.map((value,i)=>i===index?next:value))}/>
-        <h3>Condition</h3><Choices items={['New','Gently used']} value={item.condition} set={condition=>setItems(current=>current.map((value,i)=>i===index?{...value,condition:condition as OfferResource['condition']}:value))}/>
-        {items.length>1&&<button className="inline" onClick={()=>setItems(current=>current.filter((_,i)=>i!==index))}>Remove item</button>}
+        <h3>Resource category</h3>
+        <div className="choices request-categories" role="group" aria-label="Resource category">
+          {donationCategories.map(({category,label})=><button key={category} type="button" aria-pressed={category===item.category} className={category===item.category?'chosen':''} onClick={()=>updateItem(index,{category})}>{label}</button>)}
+        </div>
+        <label className="line quantity-field">Quantity<input type="number" inputMode="numeric" min={1} max={10000} step={1} required value={item.quantity||''} onChange={e=>updateItem(index,{quantity:e.target.valueAsNumber||0})}/></label>
+        {items.length>1&&<button className="inline" onClick={()=>setItems(current=>current.filter((_,i)=>i!==index))}>Remove category</button>}
       </section>)}
-      <button className="inline" disabled={items.length>=15} onClick={()=>setItems(current=>[...current,offerResource])}>Add another item</button>
-      <LocationFields addressLabel="Pickup area / address" value={loc} set={setLoc}/>
-      <label>Available from<input type="datetime-local" value={start} onChange={e=>setStart(e.target.value)}/></label>
-      <label>Available until<input type="datetime-local" value={until} onChange={e=>setUntil(e.target.value)}/></label>
-      <label>Delivery preference<select value={delivery} onChange={e=>setDelivery(e.target.value as Offer['delivery'])}><option value="pickup">NGO pickup</option><option value="personal">I can deliver</option><option value="drop_off">I can drop it off</option></select></label>
-      {delivery!=='personal'&&<><label>Participating organisation<select value={organisationId} onChange={e=>setOrganisation(e.target.value)}>
-        <option value="">{delivery==='pickup'?'Any participating organisation':'Choose an organisation'}</option>
-        {organisations.data?.map(row=><option key={row.id} value={row.id}>{row.name} · {row.city||row.location?.city}</option>)}
-      </select></label><Status {...organisations}/>
-      {selectedOrganisation&&<div className="notice">{[selectedOrganisation.location?.area,selectedOrganisation.collectionHours,
-        selectedOrganisation.categories?.join(', '),selectedOrganisation.contact].filter(Boolean).map(value=><p key={value}>{value}</p>)}</div>}</>}
+      <button className="inline" disabled={items.length>=15} onClick={()=>setItems(current=>[...current,donationResource])}>Add another category</button>
+      <details className="optional-details" open={addressOpen} onToggle={event=>setAddressOpen(event.currentTarget.open)}>
+        <summary>Pickup address (required)</summary>
+        <div className="stack"><LocationFields addressLabel="Pickup area / address" value={loc} set={setLoc}/></div>
+      </details>
       <label>Private contact for coordination (optional)<input maxLength={250} value={contact} onChange={e=>setContact(e.target.value)}/></label>
-      <label>Instructions (optional)<input maxLength={400} value={instructions} onChange={e=>setInstructions(e.target.value)}/></label>
+      <label>Any Other Info (optional)<textarea maxLength={400} value={instructions} onChange={e=>setInstructions(e.target.value)}/></label>
       <Status error={error||action.error}/><button className="btn" disabled={uploading||action.pending} onClick={()=>void submit()}>List donation <ArrowRight size={16}/></button>
     </section>
   </div></>;
@@ -460,10 +489,9 @@ export function Track(){
   return <><Heading title="Track donation" back="/profile"/><Status {...result}/>
     {!signedIn&&<CTA to="/signin?next=%2Fdonations%2Ftrack">Sign in to see your donations</CTA>}
     {result.data?.length===0&&<><p className="notice">You haven’t listed a donation yet.</p><CTA to="/donate">List a donation</CTA></>}
-    {d&&<div className="split"><PhotoPanel image={photo.data?.url||'pickup'} title={d.total+' '+d.name.toLowerCase()} sub={d.location.area+' · '+formatTime(d.availableFrom)}/>
+    {d&&<div className="split"><PhotoPanel image={photo.data?.url||'pickup'} title={d.total+' '+d.name.toLowerCase()} sub={[d.location.area,formatTime(d.availableFrom)].filter(Boolean).join(' · ')}/>
       <section className="panel stack"><h2>{stages[stage]||d.status}</h2><ol className="timeline">{stages.map((label,i)=><li className={i<=stage?'complete':''} key={label}><Check size={15}/>{label}</li>)}</ol>
         <p>{d.available} available of {d.total}</p>
-        {d.available>0&&<CTA to={'/distribution?offer='+d.id}>Review matching requests</CTA>}
         {result.data?.filter(offer=>offer.id!==d.id).map(offer=><Row key={offer.id} title={offer.name} detail={offer.status} to={'/donations/track?offer='+offer.id}/>)}
       </section></div>}
   </>;
@@ -481,18 +509,13 @@ function PledgeForm({need}:{need:Need}){
   const [chosen,setChosen]=useState('');
   const item=active.find(row=>row.id===chosen)||active[0];
   const [count,setCount]=useState(1);
-  const [time,setTime]=useState('');
-  const [error,setError]=useState('');
   const action=useAction();
   const go=useNavigate();
   const remaining=item?.outstanding||0;
   const quantity=Math.min(count,remaining);
   async function submit(){
     if(!item)return;
-    let deliveryTime:string;
-    try{deliveryTime=toIso(time,'delivery time')}catch(failure){setError(message(failure));return}
-    setError('');
-    const saved=await action.run<{allocations:Allocation[]}>('/allocations','POST',{itemId:item.id,quantity,deliveryTime});
+    const saved=await action.run<{allocations:Allocation[]}>('/allocations','POST',{itemId:item.id,quantity});
     if(saved?.allocations.length)go('/commitment?allocation='+saved.allocations[0].id);
   }
   return <><Heading title="Your contribution" back={'/requests/'+need.id}/><div className="split"><PhotoPanel image={requestImage(need)} title={requestTitle(need)} sub={item?item.delivered+' of '+item.total+' delivered':undefined}/><section className="panel stack">
@@ -500,8 +523,7 @@ function PledgeForm({need}:{need:Need}){
     {active.length>1&&<label>Resource<select value={item?.id} onChange={e=>{setChosen(e.target.value);setCount(1)}}>{active.map(row=><option value={row.id} key={row.id}>{row.name}</option>)}</select></label>}
     {item?<><Choices items={['Some items','All '+remaining]} value={quantity===remaining?'All '+remaining:'Some items'} set={value=>setCount(value.startsWith('All')?remaining:1)}/>
       <Count value={quantity} max={remaining} onChange={setCount}/><p>{remaining-quantity} still available after this pledge.</p>
-      <label>Delivery time<input type="datetime-local" value={time} onChange={e=>setTime(e.target.value)}/></label>
-      <p className="notice">Confirm the location with the reporter before you travel.</p><Status error={error||action.error}/>
+      <p className="notice">Confirm the location with the reporter before you travel.</p><Status error={action.error}/>
       <button className="btn" disabled={action.pending} onClick={()=>void submit()}>Pledge {quantity} {item.name.toLowerCase()}</button>
     </>:<p>All items are currently pledged or delivered.</p>}
   </section></div></>;
@@ -516,7 +538,7 @@ export function Commitment(){
   return <><Heading title="My commitment" back="/volunteer"/><Status {...result}/>
     {!signedIn&&<CTA to="/signin?next=%2Fcommitment">Sign in to see your commitments</CTA>}
     {current?<CommitmentPanel key={current.id} allocation={current}/>:result.data&&<p className="notice">You haven’t made a commitment yet.</p>}
-    {allocations.filter(item=>item.id!==current?.id).map(item=><Row key={item.id} title={formatTime(item.deliveryTime)} detail={item.status} to={'/commitment?allocation='+item.id}/>)}
+    {allocations.filter(item=>item.id!==current?.id).map(item=><Row key={item.id} title={item.deliveryTime?formatTime(item.deliveryTime):'Pledged '+item.quantity+' '+(item.item?.name||'items').toLowerCase()} detail={item.status} to={'/commitment?allocation='+item.id}/>)}
   </>;
 }
 
@@ -526,7 +548,7 @@ function CommitmentPanel({allocation}:{allocation:Allocation}){
   const item=result.data?.items.find(value=>value.id===allocation.itemId);
   const remaining=allocation.received>0?Math.min(allocation.reserved,allocation.received):allocation.reserved;
   const [count,setCount]=useState(1);
-  return <><Status {...result}/>{item&&<div className="split"><PhotoPanel image="deliver" title={'You pledged '+allocation.quantity+' '+item.name.toLowerCase()} sub={result.data?.location.area+' · '+formatTime(allocation.deliveryTime)}/><div className="panel stack">
+  return <><Status {...result}/>{item&&<div className="split"><PhotoPanel image="deliver" title={'You pledged '+allocation.quantity+' '+item.name.toLowerCase()} sub={[result.data?.location.area,formatTime(allocation.deliveryTime)].filter(Boolean).join(' · ')}/><div className="panel stack">
     <Row to={'/requests/'+allocation.requestId+'/coordination'} title="Contact reporter"/>
     <Row to={'/chats/'+allocation.id} title="Message about this contribution"/>
     <h2>Update delivery</h2><p>{allocation.delivered} confirmed of {allocation.quantity} pledged</p>
@@ -586,8 +608,8 @@ export function Pickup(){
   const canCollect=d?.status==='scheduled'&&d.organisationId===org;
   const canAccept=d&&['accepted','listed'].includes(d.status)&&org;
   return <><Heading title="Pickup details" back="/ngo"/><Status {...result}/>{!id&&<CTA to="/ngo">Choose a pickup</CTA>}
-    {d&&<div className="split"><PhotoPanel image={photo.data?.url||'pickup'} title={d.total+' '+d.name.toLowerCase()} sub={d.condition}/><div className="panel stack">
-      <h2>Collection details</h2><div className="fact"><Package/>{d.status}</div><div className="fact"><MapPin/>{formatLocation(d.location)}</div><div className="fact"><Clock/>{formatTime(d.availableFrom)} – {formatTime(d.availableUntil)}</div>
+    {d&&<div className="split"><PhotoPanel image={photo.data?.url||'pickup'} title={d.total+' '+d.name.toLowerCase()} sub={d.condition||undefined}/><div className="panel stack">
+      <h2>Collection details</h2><div className="fact"><Package/>{d.status}</div><div className="fact"><MapPin/>{formatLocation(d.location)}</div>{(d.availableFrom||d.availableUntil)&&<div className="fact"><Clock/>{[formatTime(d.availableFrom),formatTime(d.availableUntil)].filter(Boolean).join(' – ')}</div>}
       {d.location.address&&<div className="fact">{d.location.address}</div>}{d.contact&&<div className="fact">{d.contact}</div>}
       {d.instructions&&<p className="notice">{d.instructions}</p>}
       {canAccept&&<button className="btn" disabled={action.pending} onClick={()=>void action.run('/offers/'+d.id,'PATCH',{status:'scheduled'})}>{d.delivery==='drop_off'?'Accept drop-off':'Accept pickup'}</button>}

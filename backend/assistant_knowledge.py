@@ -26,7 +26,7 @@ PAGES = (
     ('offer_help', '/offer', 'Offer help', 'offer donate give contribute donation देना दान करना',
      'Offer help connects you to individual requests or donation listing. Choose a relevant option, then review the details.'),
     ('offer_help', '/donate', 'List a donation', 'donate donation list items collection pickup drop off देना',
-     'List resources with quantity, condition, availability, delivery method and location. Review the AI draft and list the donation yourself.'),
+     'List donation categories and quantities with a pickup address, an optional photo, contact and additional information. An available participating organisation can coordinate pickup.'),
     ('allocations', '/commitment', 'Active commitments', 'commitment allocation pledge delivery progress reserved delivered pending receive confirm status diya पहुंचाया',
      'Commitments show reserved contributions, delivery progress and actions available to the signed-in participant. To pledge, open a request, choose a resource and quantity, and review the contribution. Coordination details are available only to authorized active participants. A submission becomes confirmed only after the eligible recipient confirms it.'),
     ('allocations', '/confirm', 'Confirm deliveries', 'confirm received pending delivery confirmation प्राप्त पुष्टि',

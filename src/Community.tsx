@@ -182,7 +182,7 @@ export function Confirm(){
     <Status loading={rows.loading||n.loading} error={rows.error||n.error}/>
     {rows.data&&!row&&<p className="notice">No delivery is awaiting your confirmation.</p>}
     {row&&item&&<div className="split"><div className="art-intro"><Art name="confirm"/><h2>Did you receive {row.pending} {item.name.toLowerCase()}?</h2></div>
-      <div className="panel stack"><h3>{item.name}</h3><p className="meta"><MapPin size={16}/>{n.data?.location.area} ? {formatTime(row.deliveryTime)}</p>
+      <div className="panel stack"><h3>{item.name}</h3><p className="meta"><MapPin size={16}/>{[n.data?.location.area,formatTime(row.deliveryTime)].filter(Boolean).join(' · ')}</p>
         <div className="line"><b>Quantity received</b><Count value={quantity} min={0} max={pending} onChange={setQty}/></div>
         <h2>After confirmation</h2><Progress done={item.delivered+quantity} total={item.total}/>
         <p>{item.delivered+quantity} of {item.total} delivered ? {item.outstanding} still available to pledge</p>
@@ -396,7 +396,7 @@ export function Settings(){
     <p className="notice">Your preferences apply to activity shown in the app.</p><Status error={action.error}/>
     </div><div className="panel stack"><h2>Account</h2>
     {['Privacy','Blocked users','Help and support'].map(label=><button className="row" key={label} onClick={()=>set(label)}>{label} ?</button>)}
-    {section&&<p className="notice">{section==='Privacy'?'Public requests show the area. Exact locations and contact details are restricted.':section==='Blocked users'?'There are no blocked accounts in this profile.':'Use Nearby to find requests or Offer Help to donate.'}</p>}
+    {section&&<p className="notice">{section==='Privacy'?'Public requests show the area. Signed-in users can view a request’s phone number. Exact locations are restricted to active participants.':section==='Blocked users'?'There are no blocked accounts in this profile.':'Use Nearby to find requests or Offer Help to donate.'}</p>}
     {signedIn?<button className="btn secondary" onClick={()=>{signOut();setDraft(null);syncSession();go('/signin',{replace:true})}}>Logout</button>:<CTA secondary to="/signin">Sign in</CTA>}
   </div></div></>;
 }

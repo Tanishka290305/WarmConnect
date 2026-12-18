@@ -30,6 +30,7 @@ export type Need = {
   beneficiaryCount?: number | null;
   requiredBy?: string | null;
   additionalInfo?: string;
+  contactPhone?: string;
   location: Location;
   urgent: boolean;
   priority?: 'urgent' | 'high' | 'normal';
@@ -135,10 +136,10 @@ export type Offer = {
   category: string;
   total: number;
   available: number;
-  condition: OfferResource['condition'];
+  condition: OfferResource['condition'] | null;
   location: Location;
-  availableFrom: string;
-  availableUntil: string;
+  availableFrom: string | null;
+  availableUntil: string | null;
   delivery: 'personal' | 'drop_off' | 'pickup';
   organisationId: string | null;
   instructions?: string;
@@ -171,7 +172,7 @@ export type Allocation = {
   pending: number;
   received: number;
   status: string;
-  deliveryTime: string;
+  deliveryTime: string | null;
   mine: boolean;
   coordinator: boolean;
   canSubmit: boolean;
@@ -370,4 +371,4 @@ export async function uploadMedia(path:string, file:Blob) {
 }
 
 export const categories = ['Blankets', 'Food', 'Clothes', 'Shelter', 'Animal bedding', 'Animal assistance', 'Volunteering', 'Medical assistance'];
-export const formatTime = (value: string) => value ? new Date(value).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'}) : '';
+export const formatTime = (value: string | null) => value ? new Date(value).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'}) : '';

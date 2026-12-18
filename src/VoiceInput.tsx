@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {Mic} from 'lucide-react';
+import {LoaderCircle,Mic,Square} from 'lucide-react';
 import {api,message} from './api';
 import {Status,useAction,useProfile} from './live';
 import {audioEvent,transcriptEvent} from './voice-stream';
@@ -26,7 +26,7 @@ function release(capture:Capture){
   if(capture.context&&capture.context.state!=='closed')void capture.context.close();
 }
 
-export default function VoiceInput({onText}:{onText:(text:string)=>void}){
+export default function VoiceInput({onText,iconOnly=false}:{onText:(text:string)=>void;iconOnly?:boolean}){
   const action=useAction();
   const language=useProfile().data?.preferences.voice||'Hindi + English';
   const active=useRef<Capture|null>(null);
@@ -122,8 +122,9 @@ export default function VoiceInput({onText}:{onText:(text:string)=>void}){
   }
 
   const label={idle:'Dictate with your microphone',connecting:'Connecting microphone…',listening:'Stop dictation',finishing:'Finishing transcript…'}[status];
-  return <><button type="button" className="btn secondary" disabled={status==='connecting'||status==='finishing'}
+  const Icon=iconOnly&&status==='listening'?Square:iconOnly&&status!=='idle'?LoaderCircle:Mic;
+  return <><button type="button" className={iconOnly?'btn secondary voice-icon':'btn secondary'} aria-label={label} title={iconOnly?label:undefined} disabled={status==='connecting'||status==='finishing'}
     onClick={()=>{if(status==='listening'&&active.current)stop(active.current);else void start()}}>
-    <Mic size={17}/>{label}
+    <Icon size={iconOnly?22:17}/>{!iconOnly&&label}
   </button>{preview&&<p className="notice" aria-label="Live transcript">{preview}</p>}<Status error={error}/></>;
 }

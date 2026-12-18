@@ -44,14 +44,15 @@ def mock_places(page):
 
 def pick_location(page):
     mock_places(page)
-    page.get_by_label('City', exact=True).fill('Jaipur')
+    page.get_by_label('State', exact=True).select_option('Rajasthan')
+    page.get_by_label('City', exact=True).select_option('Jaipur')
     page.get_by_role('button', name='Find city on map').click()
     expect(page.get_by_label('City', exact=True)).to_be_enabled()
     page.get_by_label('Choose a location on the map').click(position={'x': 130, 'y': 140})
-    expect(page.get_by_label('Address (optional, private)')).to_have_value('Station Road, Sindhi Camp, Jaipur, Rajasthan')
-    expect(page.get_by_label('Area', exact=True)).to_have_value('Sindhi Camp')
-    expect(page.get_by_label('Latitude', exact=True)).to_have_count(0)
-    expect(page.get_by_label('Longitude', exact=True)).to_have_count(0)
+    expect(page.get_by_label('Area / address', exact=True)).to_have_value('Station Road, Sindhi Camp, Jaipur, Rajasthan')
+    expect(page.get_by_label('Area', exact=True)).to_have_count(0)
+    expect(page.get_by_label('Latitude', exact=True)).not_to_have_value('')
+    expect(page.get_by_label('Longitude', exact=True)).not_to_have_value('')
 
 
 def verify_city_exploration(browser):
@@ -91,6 +92,7 @@ def verify_city_exploration(browser):
     expect(city).to_have_value('Pune')
     assert requests[-1] == {'city': ['Pune']}
     visit(page, '/report')
+    page.wait_for_url('**/request')
     pick_location(page)
     page.close()
 
@@ -114,17 +116,17 @@ def verify_delivery(browser):
     donor = browser.new_page()
     guest = browser.new_page()
     due = (datetime.now() + timedelta(days=2)).strftime('%Y-%m-%dT%H:%M')
-    delivery = (datetime.now() + timedelta(hours=4)).strftime('%Y-%m-%dT%H:%M')
     description = 'Local browser integration fixture ' + uuid4().hex[:12]
     fixture(reporter, 'reporter')
     visit(reporter, '/request')
     reporter.get_by_role('button', name='Someone else', exact=True).click()
     reporter.get_by_label('Describe the need').fill(description)
     pick_location(reporter)
-    reporter.get_by_label('Address (optional, private)').fill('Private browser fixture address')
+    reporter.get_by_label('Area / address', exact=True).fill('Private browser fixture address')
+    reporter.get_by_text('Optional details', exact=True).click()
     reporter.get_by_label('Required by').fill(due)
-    reporter.get_by_label('Private contact for coordination (required)').fill('reporter@example.invalid')
-    reporter.get_by_role('button', name='Increase quantity', exact=True).click()
+    reporter.get_by_label('Contact phone number (required)').fill('+919876543210')
+    reporter.get_by_role('spinbutton', name='Quantity', exact=True).fill('2')
     reporter.get_by_role('button', name='Review request').click()
     expect(reporter.get_by_text('Private browser fixture address, Jaipur, Rajasthan')).to_be_visible()
     reporter.get_by_role('link', name='Edit', exact=True).click()
@@ -138,12 +140,14 @@ def verify_delivery(browser):
     visit(guest, request_path)
     expect(guest.get_by_text(description)).to_be_visible()
     expect(guest.get_by_text('Private browser fixture address')).to_have_count(0)
+    expect(guest.get_by_text('+919876543210')).to_have_count(0)
     expect(guest.get_by_text('2 available', exact=True)).to_be_visible()
 
     fixture(donor, 'donor')
     visit(donor, request_path)
-    donor.get_by_role('link', name='Help personally').click()
-    donor.get_by_label('Delivery time').fill(delivery)
+    expect(donor.get_by_role('link', name='+919876543210')).to_be_visible()
+    donor.get_by_role('link', name='Help', exact=True).click()
+    expect(donor.get_by_label('Delivery time')).to_have_count(0)
     donor.get_by_role('button', name='Pledge 1 blankets').click()
     donor.get_by_role('button', name='Submit for confirmation').click()
     expect(donor.get_by_text('1 awaiting confirmation.')).to_be_visible()

@@ -11,8 +11,8 @@ class Problem(Exception):
         self.body = {'message': message, **detail}
 
 
-CATEGORIES = {'Blankets', 'Food', 'Clothes', 'Shelter', 'Animal bedding',
-              'Animal assistance', 'Volunteering', 'Medical assistance'}
+REQUEST_CATEGORIES = {'Blankets', 'Food', 'Clothes', 'Animal assistance', 'Medical assistance'}
+CATEGORIES = REQUEST_CATEGORIES | {'Shelter', 'Animal bedding', 'Volunteering'}
 MAX_ITEMS = 15
 
 

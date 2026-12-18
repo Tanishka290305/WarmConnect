@@ -12,7 +12,7 @@ import {LiveNeedCard,NearbyRadiusSelect} from './live-ui';
 import {CreateOpportunity,Opportunities,OpportunityDetails} from './Activities';
 
 const nav=[['Home','/home',Home],['Nearby','/nearby',Compass],['Assistant','/ai',Sparkles],['Chats','/chats',MessageCircle],['Profile','/profile',UserRound]] as const;
-const actions=[['Request help','For yourself or family','blanket','/request'],['Report a need','For someone nearby','report','/report'],['Offer help','Give winter essentials','offer','/offer'],['Volunteer','Help out in person','volunteer','/volunteer']];
+const actions=[['Request help','For yourself or someone else','blanket','/request'],['Offer help','Give winter essentials','offer','/offer']];
 function Header(){
   const {pathname}=useLocation();
   const {data:profile}=useProfile();
@@ -82,7 +82,7 @@ function OrganisationOnly(){
 
 function Site(){const {pathname,search,state}=useLocation();const {assistantPage}=useLive();const page=pathname==='/ai'?(state?.page||'/ai'):assistantPage?.path===pathname?assistantPage.context:pathname+search;useEffect(()=>{window.scrollTo(0,0);document.title=(document.querySelector('h1')?.textContent||'Community')+' · WarmConnect'},[pathname]);return <><Header/><main className="wrap"><Routes>
 <Route path="/" element={<Dashboard intro/>}/><Route path="/home" element={<Dashboard/>}/><Route path="/signin" element={<Signin/>}/><Route path="/signin/callback" element={<AuthCallback/>}/>
-<Route path="/request" element={<RequestForm key="request"/>}/><Route path="/report" element={<RequestForm report key="report"/>}/><Route path="/review" element={<Review/>}/>
+<Route path="/request" element={<RequestForm/>}/><Route path="/report" element={<Navigate to="/request" replace/>}/><Route path="/review" element={<Review/>}/>
 <Route path="/nearby" element={<Discover/>}/><Route path="/map" element={<Discover map/>}/><Route path="/requests/:id" element={<Detail/>}/><Route path="/requests/:id/coordination" element={<Coordination/>}/>
 <Route path="/offer" element={<Offer/>}/><Route path="/donate" element={<Donate/>}/><Route path="/donations/track" element={<Track/>}/>
 <Route path="/volunteer" element={<Discover volunteer key="volunteer"/>}/><Route path="/pledge/:id" element={<Contribution/>}/><Route path="/commitment" element={<Commitment/>}/>

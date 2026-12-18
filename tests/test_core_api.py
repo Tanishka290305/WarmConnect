@@ -38,6 +38,25 @@ def call(method, path, user='', data=None, key=None):
 
 @unittest.skipUnless(API, 'Set WARMCONNECT_TEST_API to a dedicated fixture server URL.')
 class CoreAPI(unittest.TestCase):
+    def test_request_phone_and_pledge_without_delivery_time(self):
+        phone = '+91 98765 43210'
+        body = {'beneficiary': 'Someone else', 'description': 'Phone fixture ' + uuid4().hex,
+                'location': LOC, 'contact': phone, 'requiredBy': when(24),
+                'items': [{'category': 'Blankets', 'name': 'Blanket', 'quantity': 2}]}
+        status, posted = call('POST', '/requests', 'reporter', body)
+        self.assertEqual(status, 201, posted)
+        path = '/requests/' + posted['id']
+        self.assertNotIn('contactPhone', call('GET', path)[1])
+        self.assertEqual(call('GET', path, 'donor')[1]['contactPhone'], phone)
+        status, pledge = call('POST', '/allocations', 'donor', {
+            'itemId': posted['items'][0]['id'], 'quantity': 1})
+        self.assertEqual(status, 201, pledge)
+        self.assertIsNone(pledge['allocations'][0]['deliveryTime'])
+        self.assertEqual(call('GET', path, 'donor')[1]['items'][0]['outstanding'], 1)
+        status, updated = call('PATCH', path, 'reporter', {'contact': 'reporter@example.invalid'})
+        self.assertEqual(status, 200, updated)
+        self.assertNotIn('contactPhone', call('GET', path, 'donor')[1])
+
     def test_uploaded_request_and_profile_photos(self):
         image = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9ZkAAAAASUVORK5CYII=')
         status, upload = call('POST', '/media/photos/upload', 'reporter', {'contentType': 'image/png', 'size': len(image)})
@@ -242,6 +261,36 @@ class CoreAPI(unittest.TestCase):
         query = urlencode({'latitude': LOC['latitude'], 'longitude': LOC['longitude'], 'radius': 5, 'category': 'Blankets'})
         self.assertIn(first[1]['id'], [row['id'] for row in call('GET', '/requests/nearby?' + query)[1]])
         self.assertEqual(call('POST', '/ai/extract', 'reporter', {'mode': 'request', 'text': 'Two blankets'})[0], 503)
+
+    def test_donation_without_condition_or_collection_window(self):
+        city = 'Donation test ' + uuid4().hex[:10]
+        location = {**LOC, 'city': city}
+        categories = ['Clothes', 'Food', 'Blankets', 'Animal assistance', 'Medical assistance']
+        data = {'location': location, 'instructions': 'Please contact me before pickup.',
+                'items': [{'category': category, 'name': category, 'quantity': 2} for category in categories]}
+        status, created = call('POST', '/offers', 'donor', data)
+        self.assertEqual(status, 201, created)
+        self.assertEqual([offer['category'] for offer in created['offers']], categories)
+        for offer in created['offers']:
+            self.assertIsNone(offer['condition'])
+            self.assertIsNone(offer['availableFrom'])
+            self.assertIsNone(offer['availableUntil'])
+            self.assertIsNone(offer['organisationId'])
+            self.assertEqual(offer['delivery'], 'pickup')
+            self.assertEqual(offer['instructions'], data['instructions'])
+        status, nearby = call('GET', '/offers/nearby?' + urlencode({'city': city, 'radius': 'all'}))
+        self.assertEqual(status, 200, nearby)
+        self.assertEqual({offer['id'] for offer in nearby}, {offer['id'] for offer in created['offers']})
+        status, request = call('POST', '/requests', 'reporter', {
+            'beneficiary': 'Someone else', 'description': 'Winter supplies needed', 'location': location,
+            'contact': 'reporter@example.invalid', 'requiredBy': when(24),
+            'items': [{'category': 'Blankets', 'name': 'Blankets', 'quantity': 2}]})
+        self.assertEqual(status, 201, request)
+        path = '/offers/' + created['offers'][2]['id']
+        status, matches = call('GET', path + '/matches', 'donor')
+        self.assertEqual(status, 200, matches)
+        self.assertIn(request['items'][0]['id'], [match['itemId'] for match in matches])
+        self.assertEqual(call('PATCH', path, 'ngo', {'status': 'scheduled'})[0], 200)
 
     def test_matching_and_ngo_pickup(self):
         _, request = self.create_need(quantity=3)
