@@ -1,3 +1,5 @@
+import {citiesByState} from './india-locations';
+
 export type Coordinates = {latitude: number; longitude: number};
 
 export const searchRadii = [1, 2, 5, 10, 20, 25, 50, 100];
@@ -16,12 +18,23 @@ type PhotonFeature = {
 const geocoder = (import.meta.env.VITE_WARMCONNECT_GEOCODER_URL || 'https://photon.komoot.io').replace(/\/$/, '');
 
 async function lookup(endpoint: string, params: URLSearchParams, signal: AbortSignal) {
-  const response = await fetch(`${geocoder}/${endpoint}?${params}`, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
-  });
-  if (!response.ok) throw new Error('Place lookup is unavailable.');
-  const {features} = await response.json() as {features: PhotonFeature[]};
-  return features.filter(feature => feature.properties.countrycode?.toUpperCase() === 'IN');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let response: Response;
+    try {
+      response = await fetch(`${geocoder}/${endpoint}?${params}`, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+      });
+    } catch (failure) {
+      if (signal.aborted) throw failure;
+      if (attempt === 0) continue;
+      throw new Error('Place lookup could not connect.');
+    }
+    if (response.status >= 500 && attempt === 0) continue;
+    if (!response.ok) throw new Error('Place lookup is unavailable.');
+    const {features} = await response.json() as {features: PhotonFeature[]};
+    return features.filter(feature => feature.properties.countrycode?.toUpperCase() === 'IN');
+  }
+  throw new Error('Place lookup is unavailable.');
 }
 
 export async function findCity(city: string, signal: AbortSignal) {
@@ -38,14 +51,16 @@ export async function findCity(city: string, signal: AbortSignal) {
 }
 
 export async function addressAt({latitude, longitude}: Coordinates, signal: AbortSignal) {
-  const [feature] = await lookup('reverse', new URLSearchParams({lat: String(latitude), lon: String(longitude), limit: '3', countrycode: 'IN', lang: 'en'}), signal);
+  const [feature] = await lookup('reverse', new URLSearchParams({lat: String(latitude), lon: String(longitude), limit: '3', lang: 'en'}), signal);
   if (!feature) throw new Error('No address was found here.');
   const place = feature.properties;
-  const city = place.city || place.town || place.village || (place.type === 'city' ? place.name : '') || place.county || '';
+  const state = Object.keys(citiesByState).find(name => name.toLowerCase() === place.state?.trim().toLowerCase()) || place.state || '';
+  const cityName = place.city || place.town || place.village || (place.type === 'city' ? place.name : '') || place.county || '';
+  const city = citiesByState[state]?.find(name => name.toLowerCase() === cityName.trim().toLowerCase()) || cityName;
   const area = place.locality || place.district || city;
   const street = [place.housenumber, place.street].filter(Boolean).join(' ');
-  const address = [...new Set([place.name, street, area, city, place.state, place.postcode].filter(Boolean))].join(', ');
-  return {city: city.slice(0, 150), area: area.slice(0, 150), state: place.state || '', address: address.slice(0, 250)};
+  const address = [...new Set([place.name, street, area, city, state, place.postcode].filter(Boolean))].join(', ');
+  return {city: city.slice(0, 150), area: area.slice(0, 150), state, address: address.slice(0, 250)};
 }
 
 export function browserLocation(): Promise<Coordinates> {

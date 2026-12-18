@@ -2,6 +2,7 @@
 
 | Priority | Work | State |
 | --- | --- | --- |
+| P0 | Current-location address lookup | Corrected the unsupported Photon reverse parameter, added a bounded retry for network and server failures, and normalised dropdown names. Verified the live button with simulated GPS at the reported coordinates and real Photon responses. Regression checks cover transient failure and manual entry recovery. Full local browser workflow passed. Published in Amplify job 7 |
 | P0 | Latest teammate release through `c91ef61` and city navigation correction | Deployed to Mumbai. Amplify job 6 succeeded. All 25 backend tests and the local browser workflow passed. Public browser checks verified city navigation, request and donation pages, assistant page, sign-in controls and mobile layout. AI table reads were verified through the existing scoped `WarmConnectDevAssistantRead` role policy. Individual and NGO retrieval passed direct live Lambda checks. The city correction and its browser test update are included in the repository |
 | P0 | Implementation PDF and existing frontend review | Complete |
 | P0 | Python API, DynamoDB records, request and offer workflows, matching, reservations, fulfilment | Verified against DynamoDB Local. Concurrent reservations, partial confirmations, idempotency, rollback, and private coordination passed |

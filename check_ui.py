@@ -99,6 +99,52 @@ def verify_city_exploration(browser):
     page.close()
 
 
+def verify_current_location(browser):
+    context = browser.new_context(permissions=['geolocation'],
+                                  geolocation={'latitude': 26.789103, 'longitude': 75.819820})
+    page = context.new_page()
+    attempts = []
+
+    def reverse(route):
+        params = parse_qs(urlsplit(route.request.url).query)
+        attempts.append(params)
+        if 'countrycode' in params:
+            route.fulfill(status=400, json={'message': 'Unknown query parameter countrycode'})
+        elif len(attempts) == 1:
+            route.fulfill(status=503, json={'message': 'Temporary outage'})
+        else:
+            route.fulfill(json={'features': [{'geometry': {'coordinates': [75.819056, 26.789493]},
+                'properties': {'name': 'Jaipur - Kota Highway', 'district': 'Sitapura',
+                               'city': 'jaipur', 'state': 'rajasthan', 'countrycode': 'IN'}}]})
+
+    page.route('**/photon.komoot.io/reverse?*', reverse)
+    visit(page, '/request')
+    button = page.get_by_role('button', name='Use my current location', exact=True)
+    button.click()
+    expect(page.get_by_label('State', exact=True)).to_have_value('Rajasthan')
+    expect(page.get_by_label('City', exact=True)).to_have_value('Jaipur')
+    expect(page.get_by_label('Area / address', exact=True)).to_have_value(
+        'Jaipur - Kota Highway, Sitapura, Jaipur, Rajasthan')
+    expect(page.get_by_label('Latitude', exact=True)).to_have_value('26.789103')
+    expect(page.get_by_label('Longitude', exact=True)).to_have_value('75.819820')
+    expect(button).to_be_enabled()
+    assert len(attempts) == 2
+    assert all('countrycode' not in params for params in attempts)
+
+    page.unroute('**/photon.komoot.io/reverse?*', reverse)
+    page.route('**/photon.komoot.io/reverse?*', lambda route: route.fulfill(status=503, json={}))
+    button.click()
+    expect(page.get_by_role('alert')).to_contain_text('Enter the state, city and area or address manually')
+    expect(page.get_by_label('Latitude', exact=True)).to_have_value('26.789103')
+    expect(page.get_by_label('Longitude', exact=True)).to_have_value('75.819820')
+    expect(button).to_be_enabled()
+    page.get_by_label('State', exact=True).select_option('Rajasthan')
+    page.get_by_label('City', exact=True).select_option('Jaipur')
+    page.get_by_label('Area / address', exact=True).fill('Manually corrected address')
+    expect(page.get_by_label('Area / address', exact=True)).to_have_value('Manually corrected address')
+    context.close()
+
+
 def verify_layouts(page):
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
@@ -227,6 +273,7 @@ def verify_volunteering(browser):
 if __name__ == '__main__':
     with sync_playwright() as browser_tools:
         browser = browser_tools.chromium.launch(channel='msedge', headless=True)
+        verify_current_location(browser)
         verify_city_exploration(browser)
         verify_layouts(browser.new_page())
         verify_delivery(browser)
