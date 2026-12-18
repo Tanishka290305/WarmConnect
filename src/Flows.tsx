@@ -3,7 +3,7 @@ import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-rout
 import {ArrowRight,MapPin,Check,Package,Clock} from 'lucide-react';
 import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput} from './shared';
 import {categories,formatTime,message,uploadMedia,type Allocation,type AssistantReply,type DemandGroup,type Location,type Match,type NearbyOffer,type Need,type Offer,type OfferResource,type Opportunity,type Organisation,type RequestInput,type Resource} from './api';
-import {Status,useAction,useLive,useNearby,useProfile,useRemote,type NearbyRadius} from './live';
+import {Status,useAction,useAssistantPageContext,useLive,useNearby,useProfile,useRemote,type NearbyRadius} from './live';
 import {blankLocation,formatLocation,LiveNeedCard,localInputTime,LocationFields,NearbyRadiusSelect,requestImage,requestTitle,ResourceFields,SaveRequest,toIso,validLocation,type LocationDraft} from './live-ui';
 import {stateForCity} from './india-locations';
 import type {MapPoint} from './CommunityMap';
@@ -164,6 +164,15 @@ export function Discover({map=false,volunteer=false}:{map?:boolean,volunteer?:bo
   const [outstanding,setOutstanding]=useState(false);
   const selectedRadius=radius??(parseFloat(profile?.preferences.radius || '') || 'all');
   const nearby=useNearby(selectedRadius,category==='All categories'?undefined:category,{priority,beneficiary,outstanding});
+  const {pathname}=useLocation();
+  const assistantFilters=new URLSearchParams({radius:String(nearby.origin?selectedRadius:'all')});
+  if(category!=='All categories')assistantFilters.set('category',category);
+  if(priority)assistantFilters.set('priority',priority);
+  if(beneficiary)assistantFilters.set('beneficiary',beneficiary);
+  if(outstanding)assistantFilters.set('outstanding','true');
+  if(nearby.origin){assistantFilters.set('latitude',String(nearby.origin.latitude));assistantFilters.set('longitude',String(nearby.origin.longitude))}
+  if(pin)assistantFilters.set('selected',pin);
+  useAssistantPageContext(pathname+'?'+assistantFilters);
   const list=nearby.data || [];
   const coordinates=nearby.origin?new URLSearchParams({...Object.fromEntries(Object.entries(nearby.origin).map(([key,value])=>[key,String(value)])),radius:String(selectedRadius)}):new URLSearchParams();
   if(category!=='All categories')coordinates.set('category',category);
@@ -472,6 +481,7 @@ export function Ngo(){
   const orgResult=useRemote<{id:string;name:string}[]>(organisation?'/organisations':null);
   const name=orgResult.data?.find(org=>org.id===organisation)?.name||'Organisation';
   const [tab,setTab]=useState('Donations');
+  useAssistantPageContext('/ngo?tab='+encodeURIComponent(tab));
   const offers=useRemote<Offer[]>(organisation&&['Donations','Stock'].includes(tab)?'/offers':null);
   const requests=useRemote<Need[]>(organisation&&tab==='Requests'?'/requests':null);
   const groups=useRemote<DemandGroup[]>(organisation&&tab==='Grouped demand'?'/groups':null);

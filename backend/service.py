@@ -12,9 +12,10 @@ from . import media
 
 
 class Community:
-    def __init__(self, store, user=None):
+    def __init__(self, store, user=None, *, include_photo_urls=True):
         self.store = store
         self.user = user or {}
+        self.include_photo_urls = include_photo_urls
         self.weather = Weather(store)
 
     def groups(self, query):
@@ -196,7 +197,7 @@ class Community:
         values = items if items is not None else [self.require('item', identifier) for identifier in request['itemIds']]
         value = public(request, 'itemIds', 'contact', 'availability', 'reporterId', 'location', 'photoKey', 'photoPublic')
         value['hasPhoto'] = bool(request.get('photoKey'))
-        if request.get('photoKey') and (request.get('photoPublic') or request['reporterId'] == self.user.get('sub')):
+        if self.include_photo_urls and request.get('photoKey') and (request.get('photoPublic') or request['reporterId'] == self.user.get('sub')):
             value['photoUrl'] = media.photo_url(request['photoKey'])
         value['location'] = public_location(request['location'])
         forecast = self.weather.read(value['location'], fetch=include_weather) if include_weather else None

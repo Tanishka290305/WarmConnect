@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {Link,NavLink,Navigate,Route,Routes,useLocation,useNavigate} from 'react-router-dom';
+import {Link,NavLink,Navigate,Outlet,Route,Routes,useLocation,useNavigate} from 'react-router-dom';
 import {ArrowRight,ArrowUpRight,Bell,Compass,Heart,Home,MapPin,Menu,MessageCircle,Sparkles,UserRound,X,Sun,ArrowLeft,LogOut} from 'lucide-react';
 import {Art,Brand,Store} from './shared';
 import {RequestForm,Review,Discover,Detail,Offer,Donate,Track,Contribution,Commitment,Ngo,Pickup,Distribution,Coordination} from './Flows';
@@ -12,8 +12,27 @@ import {CreateOpportunity,Opportunities,OpportunityDetails} from './Activities';
 
 const nav=[['Home','/home',Home],['Nearby','/nearby',Compass],['Assistant','/ai',Sparkles],['Chats','/chats',MessageCircle],['Profile','/profile',UserRound]] as const;
 const actions=[['Request help','For yourself or someone else','blanket','/request'],['Offer help','Give winter essentials','offer','/offer'],['Volunteer','Help out in person','volunteer','/volunteer']];
-function Header(){const {pathname}=useLocation();const {data:profile}=useProfile();const {signedIn,syncSession,setDraft}=useLive();const go=useNavigate();const [menu,setMenu]=useState(false);useEffect(()=>setMenu(false),[pathname]);return <><header><div className="bar"><Brand/><nav className="topnav"><NavLink to="/nearby">Nearby requests</NavLink><NavLink to="/impact">Community impact</NavLink><NavLink to="/ngo">NGO portal</NavLink></nav><div className="bar-tools"><Link className="city" to="/profile"><MapPin size={15}/> {profile?.city || 'Choose location'}</Link><Link aria-label="Notifications" className="circle" to="/notifications"><Bell size={18}/></Link><Link className="avatar" to="/profile" aria-label="Profile"><Art name={profile?.photoUrl||'profile'} alt="Profile photo"/></Link>{signedIn&&<button className="inline logout" aria-label="Logout" onClick={()=>{signOut();setDraft(null);syncSession();go('/signin',{replace:true})}}><LogOut size={17}/><span>Logout</span></button>}<button className="hamb" aria-label="Toggle navigation" aria-expanded={menu} onClick={()=>setMenu(!menu)}>{menu?<X/>:<Menu/>}</button></div></div></header>{menu&&<nav className="dropdown">{[['Nearby requests','/nearby'],['Community impact','/impact'],['NGO portal','/ngo'],['Settings','/settings']].map(([l,p])=><Link key={p} to={p}>{l}<ArrowUpRight size={16}/></Link>)}</nav>}</>}
-function Dashboard({intro=false}:{intro?:boolean}){const [radius,setRadius]=useState<NearbyRadius>('all');const nearby=useNearby(radius);const impact=useRemote<ImpactData>('/impact');return <><section className="hero"><div className="hero-copy"><span className="kicker"><i/> COMMUNITY WINTER DRIVE <span>/</span> JAIPUR</span><h1>Share warmth<span className="dot">.</span><br/><em>Spread kindness.</em></h1><p>Find help or lend a hand to people and animals in your neighbourhood this winter.</p><div className="hero-links"><Link className="btn" to={intro?'/signin':'/offer'}>{intro?'Get started':'Offer help'}<ArrowRight size={18}/></Link><Link className="inline" to="/nearby">Explore nearby <ArrowUpRight size={15}/></Link></div></div><figure className="hero-scene"><div className="scene-sun"/><Art name="scene" alt="Neighbours sharing blankets in front of Jaipur’s Hawa Mahal"/><figcaption><span><MapPin size={13}/> JAIPUR, INDIA</span><Heart size={15}/></figcaption></figure></section><section className="ways"><div className="section-title"><h2>Ways to help</h2><Sun size={22}/></div><div className="actions">{actions.map(([title,sub,img,path])=><Link key={title} to={path}><Art name={img}/><span><b>{title}</b><small>{sub}</small></span><ArrowUpRight size={16}/></Link>)}</div></section><section><div className="section-title"><div><span className="kicker"><i/> IN YOUR AREA</span><h2>Nearby requests</h2></div><div className="nearby-tools"><NearbyRadiusSelect value={radius} set={value=>{setRadius(value);if(value!=='all'&&!nearby.origin)nearby.locate()}}/><Link className="inline" to="/nearby">View all <ArrowRight size={16}/></Link></div></div><Status loading={nearby.loading} error={nearby.error||nearby.locationError}/>{nearby.needsLocation&&<button className="inline" onClick={nearby.locate}><MapPin size={16}/> Use my location</button>}<div className="near-grid">{nearby.data?.slice(0,2).map(need=><LiveNeedCard key={need.id} need={need}/>)}<aside className="impact-card"><Sun size={32}/><span className="kicker">COMMUNITY IMPACT</span><strong>{impact.data?.peopleHelped.toLocaleString() ?? "?"}</strong><p>people helped this winter</p><Link to="/impact">See community impact <ArrowUpRight size={15}/></Link></aside></div></section></>}
+function Header(){
+  const {pathname}=useLocation();
+  const {data:profile}=useProfile();
+  const {signedIn,syncSession,setDraft}=useLive();
+  const go=useNavigate();
+  const [menu,setMenu]=useState(false);
+  useEffect(()=>setMenu(false),[pathname]);
+  const links=[['Nearby requests','/nearby'],['Community impact','/impact']];
+  if(signedIn&&profile?.organisationId)links.push(['NGO portal','/ngo']);
+  return <><header><div className="bar"><Brand/>
+    <nav className="topnav">{links.map(([label,path])=><NavLink key={path} to={path}>{label}</NavLink>)}</nav>
+    <div className="bar-tools">
+      <Link className="city" to="/profile"><MapPin size={15}/> {profile?.city || 'Choose location'}</Link>
+      <Link aria-label="Notifications" className="circle" to="/notifications"><Bell size={18}/></Link>
+      <Link className="avatar" to="/profile" aria-label="Profile"><Art name={profile?.photoUrl||'profile'} alt="Profile photo"/></Link>
+      {signedIn&&<button className="inline logout" aria-label="Logout" onClick={()=>{signOut();setDraft(null);syncSession();go('/signin',{replace:true})}}><LogOut size={17}/><span>Logout</span></button>}
+      <button className="hamb" aria-label="Toggle navigation" aria-expanded={menu} onClick={()=>setMenu(!menu)}>{menu?<X/>:<Menu/>}</button>
+    </div>
+  </div></header>{menu&&<nav className="dropdown">{[...links,['Settings','/settings']].map(([label,path])=><Link key={path} to={path}>{label}<ArrowUpRight size={16}/></Link>)}</nav>}</>;
+}
+function Dashboard({intro=false}:{intro?:boolean}){const [radius,setRadius]=useState<NearbyRadius>('all');const nearby=useNearby(radius);const impact=useRemote<ImpactData>('/impact');return <><section className="hero"><div className="hero-copy"><span className="kicker"><i/> COMMUNITY WINTER DRIVE <span>/</span> JAIPUR</span><h1>Share warmth<span className="dot">.</span><br/><em>Spread kindness.</em></h1><p>Find help or lend a hand to people and animals in your neighbourhood this winter.</p><div className="hero-links"><Link className="btn" to={intro?'/signin':'/offer'}>{intro?'Get started':'Offer help'}<ArrowRight size={18}/></Link><Link className="inline" to="/nearby">Explore nearby <ArrowUpRight size={15}/></Link></div></div><figure className="hero-scene"><Art name="scene" alt="Neighbours sharing blankets in front of Jaipur’s Hawa Mahal"/><figcaption><span><MapPin size={13}/> JAIPUR, INDIA</span><Heart size={15}/></figcaption></figure></section><section className="ways"><div className="section-title"><h2>Ways to help</h2><Sun size={22}/></div><div className="actions">{actions.map(([title,sub,img,path])=><Link key={title} to={path}><Art name={img}/><span><b>{title}</b><small>{sub}</small></span><ArrowUpRight size={16}/></Link>)}</div></section><section><div className="section-title"><div><span className="kicker"><i/> IN YOUR AREA</span><h2>Nearby requests</h2></div><div className="nearby-tools"><NearbyRadiusSelect value={radius} set={value=>{setRadius(value);if(value!=='all'&&!nearby.origin)nearby.locate()}}/><Link className="inline" to="/nearby">View all <ArrowRight size={16}/></Link></div></div><Status loading={nearby.loading} error={nearby.error||nearby.locationError}/>{nearby.needsLocation&&<button className="inline" onClick={nearby.locate}><MapPin size={16}/> Use my location</button>}<div className="near-grid">{nearby.data?.slice(0,2).map(need=><LiveNeedCard key={need.id} need={need}/>)}<aside className="impact-card"><Sun size={32}/><span className="kicker">COMMUNITY IMPACT</span><strong>{impact.data?.peopleHelped.toLocaleString() ?? "?"}</strong><p>people helped this winter</p><Link to="/impact">See community impact <ArrowUpRight size={15}/></Link></aside></div></section></>}
 function Signin(){
   const go=useNavigate();
   const {search}=useLocation();
@@ -50,19 +69,29 @@ function AuthCallback(){
   return <section className="panel stack"><h1>Signing in</h1><Status loading={!error} error={error}/>{error&&<Link className="btn" to="/signin">Try sign-in again</Link>}</section>
 }
 
-function Site(){const {pathname}=useLocation();useEffect(()=>{window.scrollTo(0,0);document.title=(document.querySelector('h1')?.textContent||'Community')+' · WarmConnect'},[pathname]);return <><Header/><main className="wrap"><Routes>
+function OrganisationOnly(){
+  const {signedIn}=useLive();
+  const profile=useProfile();
+  const {pathname,search}=useLocation();
+  if(!signedIn)return <Navigate to={'/signin?next='+encodeURIComponent(pathname+search)} replace/>;
+  if(profile.loading)return <Status loading/>;
+  if(profile.error)return <section className="panel stack"><h1>Account unavailable</h1><Status error={profile.error}/><Link to="/home">Return home</Link></section>;
+  return profile.data?.organisationId?<Outlet/>:<Navigate to="/home" replace/>;
+}
+
+function Site(){const {pathname,search,state}=useLocation();const {assistantPage}=useLive();const page=pathname==='/ai'?(state?.page||'/ai'):assistantPage?.path===pathname?assistantPage.context:pathname+search;useEffect(()=>{window.scrollTo(0,0);document.title=(document.querySelector('h1')?.textContent||'Community')+' · WarmConnect'},[pathname]);return <><Header/><main className="wrap"><Routes>
 <Route path="/" element={<Dashboard intro/>}/><Route path="/home" element={<Dashboard/>}/><Route path="/signin" element={<Signin/>}/><Route path="/signin/callback" element={<AuthCallback/>}/>
 <Route path="/request" element={<RequestForm/>}/><Route path="/report" element={<Navigate to="/request" replace/>}/><Route path="/review" element={<Review/>}/>
 <Route path="/nearby" element={<Discover key="list"/>}/><Route path="/map" element={<Discover map key="map"/>}/><Route path="/requests/:id" element={<Detail/>}/><Route path="/requests/:id/coordination" element={<Coordination/>}/>
 <Route path="/offer" element={<Offer/>}/><Route path="/donate" element={<Donate/>}/><Route path="/donations/track" element={<Track/>}/>
 <Route path="/volunteer" element={<Discover volunteer key="volunteer"/>}/><Route path="/pledge/:id" element={<Contribution/>}/><Route path="/commitment" element={<Commitment/>}/>
-<Route path="/ngo" element={<Ngo/>}/><Route path="/pickup" element={<Pickup/>}/><Route path="/distribution" element={<Distribution/>}/>
+<Route element={<OrganisationOnly/>}><Route path="/ngo" element={<Ngo/>}/><Route path="/pickup" element={<Pickup/>}/><Route path="/opportunities/new" element={<CreateOpportunity/>}/></Route><Route path="/distribution" element={<Distribution/>}/>
 <Route path="/ai" element={<Assistant/>}/><Route path="/ai/update" element={<VoiceUpdate/>}/><Route path="/chats/:who" element={<Conversation/>}/>
 <Route path="/chats" element={<Chats/>}/><Route path="/my-requests" element={<MyRequests/>}/><Route path="/confirm" element={<Confirm/>}/>
 <Route path="/impact" element={<Impact/>}/><Route path="/rewards" element={<Rewards/>}/><Route path="/certificate" element={<Certificate/>}/>
-<Route path="/opportunities" element={<Opportunities/>}/><Route path="/opportunities/new" element={<CreateOpportunity/>}/><Route path="/opportunities/:id" element={<OpportunityDetails/>}/>
+<Route path="/opportunities" element={<Opportunities/>}/><Route path="/opportunities/:id" element={<OpportunityDetails/>}/>
 <Route path="/profile" element={<Profile/>}/><Route path="/notifications" element={<Notifications/>}/><Route path="/settings" element={<Settings/>}/>
-<Route path="*" element={<Navigate to="/" replace/>}/></Routes></main><footer><Brand/><span>Community preview · Jaipur</span><Link to="/ai"><Sparkles size={16}/> AI assistant</Link><Link to="/chats"><MessageCircle size={16}/> Chats</Link></footer><nav className="mobile-nav">{nav.map(([title,path,Icon])=><NavLink key={path} to={path}><Icon size={20}/>{title}</NavLink>)}</nav></>}
+<Route path="*" element={<Navigate to="/" replace/>}/></Routes></main><footer><Brand/><span>Community preview · Jaipur</span><Link to="/chats"><MessageCircle size={16}/> Chats</Link></footer><NavLink className="assistant-fab" to="/ai" state={{page}} aria-label="AI assistant" title="AI assistant"><Sparkles size={28}/></NavLink><nav className="mobile-nav">{nav.map(([title,path,Icon])=><NavLink key={path} to={path} state={path==='/ai'?{page}:undefined}><Icon size={20}/>{title}</NavLink>)}</nav></>}
 export default function App(){
   const [msg,notify]=useState('');
   useEffect(()=>{

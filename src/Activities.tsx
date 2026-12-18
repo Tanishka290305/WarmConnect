@@ -2,7 +2,7 @@ import {useState} from 'react';
 import {useNavigate,useParams} from 'react-router-dom';
 import {ArrowRight,Clock,MapPin,Users} from 'lucide-react';
 import {formatTime,message,type Opportunity} from './api';
-import {Status,useAction,useLive,useProfile,useRemote} from './live';
+import {Status,useAction,useAssistantPageContext,useLive,useProfile,useRemote} from './live';
 import {blankLocation,formatLocation,LocationFields,toIso,validLocation} from './live-ui';
 import {Art,CTA,Heading,Row} from './shared';
 
@@ -21,6 +21,7 @@ export function Opportunities(){
   if(category)params.set('category',category);
   if(from)params.set('from',new Date(from+'T00:00').toISOString());
   if(until)params.set('until',new Date(until+'T23:59').toISOString());
+  useAssistantPageContext('/opportunities?'+params);
   const result=useRemote<Opportunity[]>((signedIn?'/profile':'')+'/opportunities?'+params);
   return <><Heading title="Volunteer opportunities" sub="Join a winter assistance activity organised by your community." back="/volunteer"/>
     <div className="toolbar">

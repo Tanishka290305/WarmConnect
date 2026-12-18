@@ -97,6 +97,8 @@ def main():
     arguments.add_argument('--port', type=int, default=8180)
     arguments.add_argument('--database', default=os.environ.get('DYNAMODB_ENDPOINT', 'http://127.0.0.1:8000'))
     arguments.add_argument('--fixtures', action='store_true', help='Enable local development identities')
+    arguments.add_argument('--ollama-model', default=os.environ.get('WARMCONNECT_OLLAMA_MODEL', ''),
+                           help='Installed Ollama model for local AI, for example qwen2.5:3b')
     options = arguments.parse_args()
     address = urlsplit(options.database)
     if address.scheme != 'http' or address.hostname not in {'127.0.0.1', 'localhost', '::1'}:
@@ -104,6 +106,8 @@ def main():
     os.environ['DYNAMODB_ENDPOINT'] = options.database
     os.environ['WARMCONNECT_LOCAL_FIXTURES'] = '1' if options.fixtures else '0'
     os.environ.pop('WARMCONNECT_BEDROCK_MODEL_ID', None)
+    os.environ['WARMCONNECT_LOCAL_SERVER'] = '1'
+    os.environ['WARMCONNECT_OLLAMA_MODEL'] = options.ollama_model
     database = store()
     database.create_local_table()
     os.environ.setdefault('WARMCONNECT_LOCAL_MEDIA_DIR', str(Path.cwd() / '.local-media' / database.table))

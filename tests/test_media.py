@@ -8,13 +8,14 @@ from backend.domain import Problem
 
 class OptionalServices(unittest.TestCase):
     def test_assistant_delivery_only_returns_reviewable_data(self):
-        with patch.object(ai, 'converse', return_value=json.dumps({
+        with patch.object(ai, 'store'), patch.object(ai, 'retrieve', return_value=('Maine do blankets deliver kiye.', [], [])), patch.object(ai, 'converse', return_value=json.dumps({
             'intent': 'delivery', 'message': 'Review your update.', 'quantity': 2,
             'category': 'Blankets', 'draft': None,
         })):
-            result = ai.assistant('Maine do blankets deliver kiye.')
-        self.assertEqual(result, {'intent': 'delivery', 'message': 'Review your update.',
-                                  'quantity': 2, 'category': 'Blankets', 'draft': None})
+            result = ai.assistant({'text': 'Maine do blankets deliver kiye.'}, {'sub': 'local-donor'})
+        self.assertEqual({key: result[key] for key in ('intent', 'message', 'quantity', 'category', 'draft')},
+                         {'intent': 'delivery', 'message': 'Review your update.',
+                          'quantity': 2, 'category': 'Blankets', 'draft': None})
 
     def test_media_rejects_cross_account_access_before_calling_s3(self):
         with patch.object(media, 's3') as client, self.assertRaises(Problem) as error:

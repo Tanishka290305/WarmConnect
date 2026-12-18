@@ -4,7 +4,7 @@ import {Heart,MapPin,Send,Trophy,Users,PawPrint,Package,Soup,Download,Share2,Mes
 import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput,useApp} from './shared';
 
 import {api,formatTime,message,signOut,uploadMedia,type Allocation,type AssistantReply,type ImpactData,type Need,type Preferences,type Profile as ProfileData} from './api';
-import {Status,useAction,useLive,useProfile,useRemote} from './live';
+import {Status,useAction,useAssistantPageContext,useLive,useProfile,useRemote} from './live';
 import {LiveNeedCard,requestTitle,StateCityFields} from './live-ui';
 import {stateForCity} from './india-locations';
 import VoiceInput from './VoiceInput';
@@ -12,28 +12,60 @@ import {certificatePdf,createCertificate} from './certificate';
 
 function Composer({send,label}:{send:(v:string)=>void,label:string}){const [msg,set]=useState('');function submit(e:FormEvent){e.preventDefault();if(msg.trim()){send(msg.trim());set('')}}return <form className="composer" onSubmit={submit}><input aria-label={label} placeholder={label} value={msg} onChange={e=>set(e.target.value)}/><button className="circle" aria-label="Send message" disabled={!msg.trim()}><Send size={18}/></button></form>}
 export function Assistant(){
+  const {state}=useLocation();
+  const {data:profile}=useProfile();
+  const {signedIn}=useLive();
+  const page=typeof state?.page==='string'?state.page:'/ai';
+  return <AssistantConversation key={(signedIn?profile?.id||'signed-in':'guest')+page} page={page} organisation={Boolean(profile?.organisationId)}/>;
+}
+
+function AssistantConversation({page,organisation}:{page:string;organisation:boolean}){
+  const [turns,setTurns]=useState<{question:string;reply?:AssistantReply}[]>([]);
   const [question,setQuestion]=useState('');
-  const [reply,setReply]=useState<AssistantReply>();
   const action=useAction();
-  const link=reply&&({
+  const {signedIn}=useLive();
+  const linkFor=(reply:AssistantReply)=>({
     request:['/request','Review request draft'],offer:['/donate','Review donation draft'],
     nearby:['/nearby?category='+encodeURIComponent(reply.category),'Browse nearby needs'],
     volunteer:['/opportunities','Find volunteer opportunities'],delivery:['/ai/update','Review delivery update'],
     answer:undefined,
   }[reply.intent]);
   async function ask(value:string){
-    if(action.pending)return;
-    setQuestion(value);
-    setReply(undefined);
-    const result=await action.run<AssistantReply>('/ai/assistant','POST',{text:value},false);
-    if(result)setReply(result);
+    if(action.pending||!action.requireSignIn()||!value.trim())return;
+    setQuestion('');
+    const history=turns.flatMap(turn=>turn.reply?[{question:turn.question.slice(0,1000),answer:turn.reply.message.slice(0,1200)}]:[]).slice(-6);
+    setTurns(previous=>[...previous,{question:value}]);
+    const result=await action.run<AssistantReply>('/ai/assistant','POST',{text:value,page,history},false);
+    if(result)setTurns(previous=>previous.map((turn,index)=>index===previous.length-1?{...turn,reply:result}:turn));
   }
   return <><Heading title="WarmConnect AI"/><div className="split"><div className="art-intro"><Art name="chat"/><h2>How can I help?</h2>
     <CTA secondary to="/ai/update">Do it with AI</CTA></div><section className="panel stack">
-    {question&&<div className="bubble out">{question}</div>}<Status loading={action.pending} error={action.error}/>
-    {reply&&<div className="bubble">{reply.message}{reply.draft?.questions.map(question=><p key={question}>{question}</p>)}</div>}
-    {link&&<Link to={link[0]} state={{assistant:reply,question}} className="btn secondary">{link[1]}</Link>}
-    <Composer label="Ask about requests, donations or volunteering" send={value=>void ask(value)}/>
+    {!signedIn&&<CTA to="/signin?next=%2Fai">Sign in to ask about your account</CTA>}
+    <div className="line"><p className="meta">{organisation?'Organisation assistant':'Personal assistant'}</p>
+      {turns.length>0&&<button className="inline" disabled={action.pending} onClick={()=>{setTurns([]);action.setError('')}}>New chat</button>}</div>
+    {page!=='/ai'&&<p className="meta">Using context from {page.split('?')[0]}</p>}
+    {turns.length===0&&<div className="stack">
+      {(organisation?['What stock is available for distribution?','Which requests are assigned to my NGO?','What collections are pending?']:
+        ['How many blankets have I donated this month?','What are my active requests?','What volunteering activities are available?']).map(prompt=><button key={prompt} className="btn secondary" disabled={action.pending} onClick={()=>void ask(prompt)}>{prompt}</button>)}
+    </div>}
+    <div role="log" aria-live="polite" className="stack assistant-history">
+      {turns.map((turn,index)=>{
+        const reply=turn.reply;
+        const link=reply&&linkFor(reply);
+        return <div className="stack" key={index}><div className="bubble out">{turn.question}</div>
+          {reply&&<><div className="bubble assistant-answer">{reply.message}{reply.draft?.questions.map(item=><p key={item}>{item}</p>)}</div>
+          {reply.sources&&reply.sources.length>0&&<div className="assistant-sources"><small>Sources</small>
+            {reply.sources.map(source=><Link key={source.id} className="inline" to={source.path}>{source.title} ↗</Link>)}</div>}
+          {link&&<Link to={link[0]} state={{assistant:reply,question:turn.question}} className="btn secondary">{link[1]}</Link>}</>}
+        </div>;
+      })}
+    </div>
+    {action.pending&&<p className="notice" role="status">Looking up your information…</p>}
+    <Status error={action.error}/>
+    <form className="composer" onSubmit={event=>{event.preventDefault();void ask(question.trim())}}>
+      <input aria-label="Ask WarmConnect" placeholder="Ask about your account or WarmConnect…" value={question} maxLength={1000} onChange={event=>setQuestion(event.target.value)}/>
+      <button className="circle" aria-label="Send message" disabled={!question.trim()||action.pending}><Send size={18}/></button>
+    </form>
   </section></div></>;
 }
 
@@ -166,6 +198,7 @@ export function Impact(){
   const city=profile.data?.city;
   const params=new URLSearchParams({period:period==='This week'?'week':'winter'});
   if(city)params.set('city',city);
+  useAssistantPageContext('/impact?'+params);
   const result=useRemote<ImpactData>('/impact?'+params);
   const data=result.data;
   const maximum=Math.max(1,...(data?.series||[]).map(point=>point.value));
@@ -257,7 +290,8 @@ export function Profile(){
       <Link className="points" to="/rewards"><Heart/> <b>My rewards</b> ?</Link><Row to="/settings" title="Settings"/><Row to="/notifications" title="Notifications"/>
       {signedIn&&<button className="btn secondary" onClick={()=>{signOut();setDraft(null);syncSession();go('/signin',{replace:true})}}>Logout</button>}
     </div><div className="panel stack">
-      {[['My requests','/my-requests'],['My donations','/donations/track'],['My commitments','/commitment'],['Community impact','/impact'],['NGO dashboard','/ngo']].map(([title,path])=><Row key={path} to={path} title={title}/>)}
+      {[['My requests','/my-requests'],['My donations','/donations/track'],['My commitments','/commitment'],['Community impact','/impact']].map(([title,path])=><Row key={path} to={path} title={title}/>)}
+      {signedIn&&profile?.organisationId&&<Row title="NGO dashboard" to="/ngo"/>}
       <button className="inline" onClick={()=>setShowSaved(value=>!value)}>Saved requests ({profile?.saved.length||0})</button>
       {showSaved&&(!signedIn?<CTA to="/signin?next=%2Fprofile">Sign in to see saved requests</CTA>:
         profile?.saved.length?profile.saved.map(id=><Row key={id} to={'/requests/'+id} title={requests.data?.find(need=>need.id===id)?requestTitle(requests.data.find(need=>need.id===id)!):'View saved request'}/>):

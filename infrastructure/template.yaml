@@ -216,6 +216,7 @@ Resources:
       Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AWS::StackName}-ai'
       Environment:
         Variables:
+          WARMCONNECT_TABLE: !Ref CommunityTable
           WARMCONNECT_BEDROCK_MODEL_ID: !Ref BedrockModelId
           WARMCONNECT_BEDROCK_REGION: !Ref AWS::Region
 

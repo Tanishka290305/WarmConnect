@@ -2,6 +2,15 @@
   "Version": "2012-10-17",
   "Statement": [
     {
+      "Sid": "ReadWarmConnectAssistantData",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:Scan"
+      ],
+      "Resource": "arn:aws:dynamodb:ap-south-1:ACCOUNT_ID:table/warmconnect-dev"
+    },
+    {
       "Sid": "InvokeConfiguredInRegionModel",
       "Effect": "Allow",
       "Action": "bedrock:InvokeModel",

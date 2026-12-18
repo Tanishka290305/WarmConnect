@@ -107,6 +107,8 @@ export type Extraction = {
 export type AssistantReply = {
   intent:'request'|'offer'|'nearby'|'volunteer'|'delivery'|'answer';
   message:string; category:string; quantity:number|null; draft:Extraction|null;
+  sources?: {id:string; title:string; path:string; kind:'guide'|'live'}[];
+  dataAsOf?:string;
 };
 
 export type Resource = {category: string; name: string; quantity: number; specifications?: string};

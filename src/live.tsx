@@ -9,22 +9,35 @@ const Live = createContext<{
   version: number;
   draft: RequestInput | null;
   setDraft: (draft: RequestInput | null) => void;
-}>({signedIn: false, syncSession: () => {}, refresh: () => {}, version: 0, draft: null, setDraft: () => {}});
+  assistantPage: {path:string; context:string} | null;
+  setAssistantPage: (page:{path:string; context:string} | null) => void;
+}>({signedIn: false, syncSession: () => {}, refresh: () => {}, version: 0, draft: null, setDraft: () => {},
+  assistantPage:null, setAssistantPage:()=>{}});
 const CurrentProfile = createContext<{data?: Profile; error?: string; loading: boolean}>({loading: false});
 
 export function LiveProvider({children}: PropsWithChildren) {
   const [signedIn, setSignedIn] = useState(hasSession);
   const [version, setVersion] = useState(0);
   const [draft, setDraft] = useState<RequestInput | null>(null);
+  const [assistantPage,setAssistantPage]=useState<{path:string;context:string}|null>(null);
   const refresh = useCallback(() => setVersion(value => value + 1), []);
   const syncSession = useCallback(() => {
     setSignedIn(hasSession());
     refresh();
   }, [refresh]);
-  return <Live.Provider value={{signedIn, syncSession, refresh, version, draft, setDraft}}><ProfileProvider>{children}</ProfileProvider></Live.Provider>;
+  return <Live.Provider value={{signedIn, syncSession, refresh, version, draft, setDraft, assistantPage, setAssistantPage}}><ProfileProvider>{children}</ProfileProvider></Live.Provider>;
 }
 
 export const useLive = () => useContext(Live);
+
+export function useAssistantPageContext(context:string) {
+  const {pathname}=useLocation();
+  const {setAssistantPage}=useLive();
+  useEffect(()=>{
+    setAssistantPage({path:pathname,context});
+    return ()=>setAssistantPage(null);
+  },[pathname,context,setAssistantPage]);
+}
 
 export function useRemote<T>(path: string | null, pollMs?: number) {
   const {version, signedIn, syncSession} = useLive();
