@@ -1,0 +1,356 @@
+export type Location = {
+  latitude: number;
+  longitude: number;
+  area: string;
+  city: string;
+  address?: string;
+  landmark?: string;
+};
+
+export type Item = {
+  id: string;
+  category: string;
+  name: string;
+  specifications?: string;
+  total: number;
+  outstanding: number;
+  reserved: number;
+  received: number;
+  delivered: number;
+  status: string;
+};
+
+export type Need = {
+  hasPhoto?: boolean;
+  id: string;
+  description: string;
+  beneficiary: string;
+  beneficiaryCount?: number;
+  requiredBy: string;
+  location: Location;
+  urgent: boolean;
+  priority?: 'urgent' | 'high' | 'normal';
+  weather?: Forecast | null;
+  organisationId: string | null;
+  mine: boolean;
+  fulfilled: boolean;
+  distance?: number | null;
+  items: Item[];
+};
+
+export type Forecast = {
+  temperature: number;
+  forecastMinimum: number;
+  windSpeed: number;
+  rainfall: number;
+  stale: boolean;
+};
+
+export type DemandGroup = {
+  id: string;
+  category: string;
+  area: string;
+  city: string;
+  latitude: number;
+  longitude: number;
+  requestCount: number;
+  requestIds: string[];
+  outstanding: number;
+  radius: number;
+  forecastMinimum: number | null;
+};
+
+export type Organisation = {id:string;name:string;type?:string;description?:string;contact?:string;
+  location?:Location;city?:string;collectionHours?:string;categories?:string[]};
+export type NearbyOffer = {id: string; name: string; category: string; location: Location; available: number};
+
+export type Opportunity = {
+  id: string;
+  organisationId: string;
+  organisationName: string;
+  title: string;
+  description: string;
+  category: string;
+  location: Location;
+  startsAt: string;
+  endsAt: string;
+  volunteersRequired: number;
+  interestedCount: number;
+  requirements: string;
+  contact: string;
+  status: string;
+  interested?: boolean;
+};
+
+export type ImpactData = {
+  requestsSubmitted: number;
+  requestsFulfilled: number;
+  resourcesDistributed: number;
+  outstanding: number;
+  organisationActivities: number;
+  animalCasesCompleted: number;
+  contributors: number;
+  peopleHelped: number;
+  animalsHelped: number;
+  blanketsGiven: number;
+  mealsShared: number;
+  series: {label: string; value: number}[];
+};
+
+export type Extraction = {
+  summary:string; questions:string[]; beneficiary:string; locationHint:string;
+  items:{category:string; name:string; quantity:number|null; specifications?:string}[];
+};
+export type AssistantReply = {
+  intent:'request'|'offer'|'nearby'|'volunteer'|'delivery'|'answer';
+  message:string; category:string; quantity:number|null; draft:Extraction|null;
+};
+
+export type Resource = {category: string; name: string; quantity: number; specifications?: string};
+export type OfferResource = Resource & {condition: 'New' | 'Gently used'};
+export type RequestInput = {
+  photoKey?: string;
+  beneficiary: string;
+  description: string;
+  requiredBy: string;
+  availability: string;
+  urgent: boolean;
+  location: Location;
+  contact: string;
+  shelter: string;
+  beneficiaryCount?: number;
+  items: Resource[];
+};
+
+export type Offer = {
+  hasPhoto?: boolean;
+  id: string;
+  name: string;
+  category: string;
+  total: number;
+  available: number;
+  condition: OfferResource['condition'];
+  location: Location;
+  availableFrom: string;
+  availableUntil: string;
+  delivery: 'personal' | 'drop_off' | 'pickup';
+  organisationId: string | null;
+  instructions?: string;
+  contact?: string;
+  status: string;
+};
+
+export type Match = {
+  itemId: string;
+  requestId: string;
+  name: string;
+  category: string;
+  area: string;
+  outstanding: number;
+  quantity: number;
+  distance: number;
+  reasons: string[];
+};
+
+export type Allocation = {
+  item?: {id:string; name:string; category:string; total:number; delivered:number; outstanding:number};
+  location?: Location;
+  id: string;
+  itemId: string;
+  requestId: string;
+  offerId?: string | null;
+  quantity: number;
+  reserved: number;
+  delivered: number;
+  pending: number;
+  received: number;
+  status: string;
+  deliveryTime: string;
+  mine: boolean;
+  coordinator: boolean;
+  canSubmit: boolean;
+  canConfirm: boolean;
+  canCancel: boolean;
+  canReceive: boolean;
+};
+
+export type Preferences = {language: string; radius: string; voice: string; nearby: boolean; messages: boolean; rewards: boolean};
+export type Profile = {id: string; name: string; email: string; phone: string; city: string; preferences: Partial<Preferences>; saved: string[]; organisationId: string | null};
+
+const apiOrigin = (import.meta.env.VITE_WARMCONNECT_API_URL || '/api').replace(/\/$/, '');
+const cognitoDomain = (import.meta.env.VITE_COGNITO_DOMAIN || '').replace(/\/$/, '');
+const clientId = import.meta.env.VITE_COGNITO_CLIENT_ID || '';
+const sessionKey = 'warmconnect.session';
+const flowKey = 'warmconnect.sign-in';
+const callback = () => location.origin + '/signin/callback';
+
+type TokenResult = {access_token: string; refresh_token?: string; expires_in: number};
+type Session = {access: string; refresh?: string; expires: number; local?: boolean};
+type Flow = {state: string; verifier: string; returnTo: string};
+
+export const cognitoEnabled = Boolean(cognitoDomain && clientId);
+export const localAuth = import.meta.env.DEV && import.meta.env.VITE_WARMCONNECT_LOCAL_AUTH === 'true'
+  && ['localhost', '127.0.0.1'].includes(location.hostname);
+
+export class ApiError extends Error {
+  status: number;
+  payload: Record<string, unknown>;
+
+  constructor(status: number, payload: Record<string, unknown>) {
+    super(typeof payload.message === 'string' ? payload.message : 'WarmConnect could not complete the request.');
+    this.status = status;
+    this.payload = payload;
+  }
+}
+
+export const message = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Try again.';
+
+function getSession(): Session | null {
+  try {
+    const saved: Session | null = JSON.parse(sessionStorage.getItem(sessionKey) || 'null');
+    return saved?.local && !localAuth ? null : saved;
+  } catch {
+    return null;
+  }
+}
+
+export function hasSession() {
+  return getSession() !== null;
+}
+
+function setSession(value: Session | null) {
+  if (value) sessionStorage.setItem(sessionKey, JSON.stringify(value));
+  else sessionStorage.removeItem(sessionKey);
+}
+
+export function signInLocally(role: 'reporter' | 'donor' | 'donor-two' | 'ngo') {
+  if (!localAuth) throw new Error('Local accounts are unavailable.');
+  setSession({access: 'local-' + role, expires: Number.MAX_SAFE_INTEGER, local: true});
+}
+
+const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+export function safeReturnPath(value:string|null){
+  if(!value?.startsWith('/'))return '/home';
+  try{
+    const target=new URL(value,location.origin);
+    return target.origin===location.origin?target.pathname+target.search+target.hash:'/home';
+  }catch{return '/home'}
+}
+
+export async function signIn(email: string, returnTo: string) {
+  if (!cognitoEnabled) throw new Error('Email sign-in is unavailable until AWS hosting is configured.');
+  const state = base64url(crypto.getRandomValues(new Uint8Array(32)));
+  const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  const flow: Flow = {state, verifier, returnTo};
+  sessionStorage.setItem(flowKey, JSON.stringify(flow));
+  const search = new URLSearchParams({response_type: 'code', client_id: clientId, redirect_uri: callback(),
+    scope: 'openid email profile', state, code_challenge: base64url(new Uint8Array(digest)),
+    code_challenge_method: 'S256', login_hint: email});
+  location.assign(cognitoDomain + '/oauth2/authorize?' + search);
+}
+
+async function exchange(params: URLSearchParams) {
+  params.set('client_id', clientId);
+  const result = await fetch(cognitoDomain + '/oauth2/token', {method: 'POST', body: params});
+  if (!result.ok) throw new Error('Your sign-in session expired. Please sign in again.');
+  const tokens: TokenResult = await result.json();
+  return tokens;
+}
+
+let callbackPromise: Promise<string> | undefined;
+export function finishSignIn() {
+  if (callbackPromise) return callbackPromise;
+  callbackPromise = (async () => {
+    const search = new URLSearchParams(location.search);
+    const flow: Flow | null = JSON.parse(sessionStorage.getItem(flowKey) || 'null');
+    sessionStorage.removeItem(flowKey);
+    const code = search.get('code');
+    if (!flow || !code || search.get('state') !== flow.state) {
+      throw new Error('This sign-in link expired. Please sign in again.');
+    }
+    const token = await exchange(new URLSearchParams({grant_type: 'authorization_code', code,
+      redirect_uri: callback(), code_verifier: flow.verifier}));
+    setSession({access: token.access_token, refresh: token.refresh_token, expires: Date.now() + token.expires_in * 1000});
+    return safeReturnPath(flow.returnTo);
+  })();
+  return callbackPromise;
+}
+
+export function signOut() {
+  const session = getSession();
+  setSession(null);
+  if (session && !session.local && cognitoEnabled) {
+    location.assign(cognitoDomain + '/logout?' + new URLSearchParams({client_id: clientId, logout_uri: location.origin + '/signin'}));
+  }
+}
+
+let refreshPromise: Promise<string> | undefined;
+async function accessToken() {
+  const session = getSession();
+  if (!session) return null;
+  if (Date.now() < session.expires - 15000) return session.access;
+  if (!session.refresh) {
+    setSession(null);
+    throw new ApiError(401, {message: 'Your session expired. Please sign in again.'});
+  }
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      try {
+        const token = await exchange(new URLSearchParams({grant_type: 'refresh_token', refresh_token: session.refresh!}));
+        if (getSession()?.access !== session.access) throw new Error('The sign-in session changed.');
+        setSession({access: token.access_token, refresh: token.refresh_token || session.refresh,
+          expires: Date.now() + token.expires_in * 1000});
+        return token.access_token;
+      } catch (error) {
+        if (getSession()?.access === session.access) setSession(null);
+        throw error;
+      } finally {
+        refreshPromise = undefined;
+      }
+    })();
+  }
+  return refreshPromise;
+}
+
+type Options = {method?: 'POST' | 'PATCH'; body?: unknown; key?: string; signal?: AbortSignal};
+
+export async function api<T>(path: string, options: Options = {}): Promise<T> {
+  const token = await accessToken();
+  const headers: Record<string, string> = {Accept: 'application/json'};
+  if (token) headers.Authorization = 'Bearer ' + token;
+  if (options.method) {
+    headers['Content-Type'] = 'application/json';
+    headers['Idempotency-Key'] = options.key || crypto.randomUUID();
+  }
+  let response: Response;
+  try {
+    response = await fetch(apiOrigin + path, {method: options.method, headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body), signal: options.signal});
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    throw new Error('Could not reach WarmConnect. Check your connection and try again.');
+  }
+  const data = response.headers.get('Content-Type')?.includes('application/json') ? await response.json() : null;
+  if (!response.ok || data === null) {
+    throw new ApiError(response.status, data || {message: 'WarmConnect is temporarily unavailable.'});
+  }
+  return data;
+}
+
+export async function uploadMedia(path:string, file:Blob) {
+  const contentType=file.type.split(';',1)[0];
+  const upload=await api<{url:string;key:string;fields:Record<string,string>}>(path,{
+    method:'POST',body:{contentType},
+  });
+  const form=new FormData();
+  for(const [key,value] of Object.entries(upload.fields))form.append(key,value);
+  form.append('file',file,'warmconnect-upload');
+  const result=await fetch(upload.url,{method:'POST',body:form});
+  if(!result.ok)throw new Error('Could not upload this file. Try again or remove the attachment.');
+  return upload.key;
+}
+
+export const categories = ['Blankets', 'Food', 'Clothes', 'Shelter', 'Animal bedding', 'Animal assistance', 'Volunteering', 'Medical assistance'];
+export const formatTime = (value: string) => value ? new Date(value).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'}) : '';

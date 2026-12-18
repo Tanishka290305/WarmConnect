@@ -1,0 +1,10 @@
+.community-map {
+  height: clamp(260px, 37vw, 440px);
+  background: #f0f0e9;
+  isolation: isolate;
+}
+
+.map .community-map img {
+  width: auto;
+  max-width: none;
+}

@@ -1,0 +1,432 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: WarmConnect P0 HTTP API, email authentication, Lambda and DynamoDB
+
+Parameters:
+  CognitoDomainPrefix:
+    Type: String
+    AllowedPattern: '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+    Description: A unique AWS Cognito hosted sign-in domain prefix
+  FrontendOrigin:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^https://[A-Za-z0-9.-]+(?::[0-9]+)?$'
+    Description: HTTPS origin of the Amplify branch, without a trailing slash
+  BedrockModelId:
+    Type: String
+    MinLength: 1
+    Description: Bedrock model ID or inference profile authorised for the AI runtime role
+  EnableMedia:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+    Description: Enable private photo uploads and Transcribe audio storage
+
+Conditions:
+  HasFrontendOrigin: !Not [!Equals [!Ref FrontendOrigin, '']]
+  HasMedia: !Equals [!Ref EnableMedia, 'true']
+
+Globals:
+  Function:
+    Runtime: python3.13
+    Architectures: [x86_64]
+    MemorySize: 256
+    Tags:
+      Project: WarmConnect
+
+Resources:
+  MediaBucket:
+    Type: AWS::S3::Bucket
+    Condition: HasMedia
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub '${AWS::StackName}-media-${AWS::AccountId}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [POST]
+            AllowedOrigins:
+              - 'http://127.0.0.1:5173'
+              - 'http://localhost:5173'
+              - !If [HasFrontendOrigin, !Ref FrontendOrigin, !Ref 'AWS::NoValue']
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireVoiceRecording
+            Status: Enabled
+            Prefix: audio/
+            ExpirationInDays: 1
+          - Id: ExpireVoiceTranscript
+            Status: Enabled
+            Prefix: transcripts/
+            ExpirationInDays: 1
+
+  CommunityTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Ref AWS::StackName
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: key
+          AttributeType: S
+      KeySchema:
+        - AttributeName: key
+          KeyType: HASH
+      Tags:
+        - Key: Project
+          Value: WarmConnect
+
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      UserPoolName: !Ref AWS::StackName
+      UserPoolTier: LITE
+      UsernameAttributes: [email]
+      UsernameConfiguration:
+        CaseSensitive: false
+      AutoVerifiedAttributes: [email]
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      EmailConfiguration:
+        EmailSendingAccount: COGNITO_DEFAULT
+      VerificationMessageTemplate:
+        DefaultEmailOption: CONFIRM_WITH_CODE
+      UserAttributeUpdateSettings:
+        AttributesRequireVerificationBeforeUpdate: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+      UserPoolTags:
+        Project: WarmConnect
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub '${AWS::StackName}-web'
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email, profile]
+      SupportedIdentityProviders: [COGNITO]
+      ReadAttributes: [email, email_verified, name]
+      WriteAttributes: [email, name]
+      CallbackURLs:
+        - 'http://127.0.0.1:5173/signin/callback'
+        - 'http://localhost:5173/signin/callback'
+        - !If [HasFrontendOrigin, !Sub '${FrontendOrigin}/signin/callback', !Ref 'AWS::NoValue']
+      LogoutURLs:
+        - 'http://127.0.0.1:5173/signin'
+        - 'http://localhost:5173/signin'
+        - !If [HasFrontendOrigin, !Sub '${FrontendOrigin}/signin', !Ref 'AWS::NoValue']
+      AccessTokenValidity: 30
+      IdTokenValidity: 30
+      RefreshTokenValidity: 7
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+
+  UserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref UserPool
+      Domain: !Ref CognitoDomainPrefix
+      ManagedLoginVersion: 1
+
+  CoreLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-core'
+      RetentionInDays: 14
+
+  AiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-ai'
+      RetentionInDays: 14
+
+  CoreFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: CoreLogs
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-core'
+      CodeUri: ../.aws-sam/warmconnect-code.zip
+      Handler: backend.http.core_handler
+      Timeout: 12
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AWS::StackName}-core'
+      Environment:
+        Variables:
+          WARMCONNECT_TABLE: !Ref CommunityTable
+          WARMCONNECT_WEATHER_ENABLED: '1'
+          WARMCONNECT_MEDIA_BUCKET: !If [HasMedia, !Ref MediaBucket, !Ref 'AWS::NoValue']
+          WARMCONNECT_COGNITO_USERINFO_URL: !Sub 'https://${CognitoDomainPrefix}.auth.${AWS::Region}.amazoncognito.com/oauth2/userInfo'
+
+  AiFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: AiLogs
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-ai'
+      CodeUri: ../.aws-sam/warmconnect-code.zip
+      Handler: backend.ai.handler
+      Timeout: 27
+      Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AWS::StackName}-ai'
+      Environment:
+        Variables:
+          WARMCONNECT_BEDROCK_MODEL_ID: !Ref BedrockModelId
+          WARMCONNECT_BEDROCK_REGION: !Ref AWS::Region
+          WARMCONNECT_MEDIA_BUCKET: !If [HasMedia, !Ref MediaBucket, !Ref 'AWS::NoValue']
+          WARMCONNECT_JOB_PREFIX: !Ref AWS::StackName
+
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Ref AWS::StackName
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowHeaders: [authorization, content-type, idempotency-key]
+        AllowMethods: [GET, POST, PATCH, DELETE, OPTIONS]
+        AllowOrigins:
+          - 'http://127.0.0.1:5173'
+          - 'http://localhost:5173'
+          - !If [HasFrontendOrigin, !Ref FrontendOrigin, !Ref 'AWS::NoValue']
+        MaxAge: 600
+      Tags:
+        Project: WarmConnect
+
+  ApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: '$default'
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 30
+        ThrottlingRateLimit: 15
+      Tags:
+        Project: WarmConnect
+
+  CognitoAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref HttpApi
+      AuthorizerType: JWT
+      IdentitySource: ['$request.header.Authorization']
+      JwtConfiguration:
+        Audience: [!Ref UserPoolClient]
+        Issuer: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${UserPool}'
+      Name: cognito-access-token
+
+  CoreIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationMethod: POST
+      IntegrationUri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${CoreFunction.Arn}/invocations'
+      PayloadFormatVersion: '2.0'
+      TimeoutInMillis: 14000
+
+  AiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationMethod: POST
+      IntegrationUri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${AiFunction.Arn}/invocations'
+      PayloadFormatVersion: '2.0'
+      TimeoutInMillis: 29000
+
+  CoreApiPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref CoreFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/$default/*'
+
+  AiApiPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AiFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/$default/*/ai/*'
+
+  ProtectedCoreRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: CoreApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: '$default'
+      AuthorizationType: JWT
+      AuthorizerId: !Ref CognitoAuthorizer
+      AuthorizationScopes: [openid]
+      Target: !Sub 'integrations/${CoreIntegration}'
+
+  AiExtractRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: AiApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: POST /ai/extract
+      AuthorizationType: JWT
+      AuthorizerId: !Ref CognitoAuthorizer
+      AuthorizationScopes: [openid]
+      Target: !Sub 'integrations/${AiIntegration}'
+
+  AiAssistantRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: AiApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: POST /ai/assistant
+      AuthorizationType: JWT
+      AuthorizerId: !Ref CognitoAuthorizer
+      AuthorizationScopes: [openid]
+      Target: !Sub 'integrations/${AiIntegration}'
+
+  AiAudioRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: AiApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'ANY /ai/audio/{proxy+}'
+      AuthorizationType: JWT
+      AuthorizerId: !Ref CognitoAuthorizer
+      AuthorizationScopes: [openid]
+      Target: !Sub 'integrations/${AiIntegration}'
+
+  PreflightRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: CoreApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'OPTIONS /{proxy+}'
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${CoreIntegration}'
+
+  HealthRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: CoreApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: GET /health
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${CoreIntegration}'
+
+  RequestsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: CoreApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: GET /requests
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${CoreIntegration}'
+
+  NearbyRequestsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: CoreApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: GET /requests/nearby
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${CoreIntegration}'
+
+  RequestDetailRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: CoreApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'GET /requests/{id}'
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${CoreIntegration}'
+
+  OrganisationsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: CoreApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: GET /organisations
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${CoreIntegration}'
+
+  NearbyOffersRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: CoreApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: GET /offers/nearby
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${CoreIntegration}'
+
+  WeatherRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: CoreApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: GET /weather
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${CoreIntegration}'
+
+  ImpactRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: CoreApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: GET /impact
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${CoreIntegration}'
+
+  OpportunitiesRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: CoreApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: GET /opportunities
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${CoreIntegration}'
+
+  OpportunityDetailRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: CoreApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'GET /opportunities/{id}'
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${CoreIntegration}'
+
+Outputs:
+  ApiUrl:
+    Value: !GetAtt HttpApi.ApiEndpoint
+  CognitoDomain:
+    Value: !Sub 'https://${CognitoDomainPrefix}.auth.${AWS::Region}.amazoncognito.com'
+  CognitoClientId:
+    Value: !Ref UserPoolClient
+  CognitoUserPoolId:
+    Value: !Ref UserPool
+  TableName:
+    Value: !Ref CommunityTable

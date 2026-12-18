@@ -1,0 +1,37 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListAmplifyApps",
+      "Effect": "Allow",
+      "Action": "amplify:ListApps",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "ap-south-1"
+        }
+      }
+    },
+    {
+      "Sid": "OperateWarmConnectHosting",
+      "Effect": "Allow",
+      "Action": [
+        "amplify:GetApp",
+        "amplify:UpdateApp",
+        "amplify:ListBranches",
+        "amplify:CreateBranch",
+        "amplify:GetBranch",
+        "amplify:UpdateBranch",
+        "amplify:ListJobs",
+        "amplify:StartJob",
+        "amplify:GetJob",
+        "amplify:StopJob"
+      ],
+      "Resource": [
+        "arn:aws:amplify:ap-south-1:ACCOUNT_ID:apps/AMPLIFY_APP_ID",
+        "arn:aws:amplify:ap-south-1:ACCOUNT_ID:apps/AMPLIFY_APP_ID/branches/*",
+        "arn:aws:amplify:ap-south-1:ACCOUNT_ID:apps/AMPLIFY_APP_ID/branches/*/jobs/*"
+      ]
+    }
+  ]
+}

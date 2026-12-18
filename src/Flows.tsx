@@ -1,25 +1,535 @@
-import {useState} from 'react';
-import {Link,useNavigate,useParams} from 'react-router-dom';
-import {ArrowRight,Heart,MapPin,Check,Package,Clock} from 'lucide-react';
-import {Art,Heading,CTA,Choices,Count,NeedCard,Progress,Row,PhotoInput,useApp,type Need} from './shared';
+﻿import {useEffect,useState} from 'react';
+import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
+import {ArrowRight,MapPin,Check,Package,Clock} from 'lucide-react';
+import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput} from './shared';
+import {categories,formatTime,message,uploadMedia,type Allocation,type AssistantReply,type DemandGroup,type Location,type Match,type NearbyOffer,type Need,type Offer,type OfferResource,type Opportunity,type Organisation,type RequestInput,type Resource} from './api';
+import {Status,useAction,useLive,useNearby,useProfile,useRemote} from './live';
+import {blankLocation,LiveNeedCard,localInputTime,LocationFields,requestImage,requestTitle,ResourceFields,SaveRequest,toIso,validLocation,type LocationDraft} from './live-ui';
+import type {MapPoint} from './CommunityMap';
+import LazyMap from './LazyMap';
+import VoiceInput from './VoiceInput';
 
-function PhotoPanel({image,title,sub}:{image:string,title:string,sub?:string}){return <aside className="photo-panel"><Art name={image}/><div><h2>{title}</h2>{sub&&<p>{sub}</p>}</div></aside>}
-export function RequestForm({report=false}:{report?:boolean}){const {s,update}=useApp();const go=useNavigate();const [d]=useState({...s.draft});const [editing]=useState(()=>new URLSearchParams(location.search).has('edit'));const [who,setWho]=useState(editing?d.who:report?'People':'My family');const [cat,setCat]=useState(editing?d.category:'Blankets');const [qty,setQty]=useState(editing?d.total:report?4:2);const [area,setArea]=useState(editing?d.area:report?'Sindhi Camp':'Bani Park');const [desc,setDesc]=useState(editing?d.description:'');const [urg,setUrg]=useState(editing&&d.urgent);const [photo,setPhoto]=useState(editing?d.image:'');const [err,error]=useState('');
-function review(){if(!area.trim()||(report&&!desc.trim())){error('Add the area and describe the need before reviewing.');return}const title=cat+' needed in '+area.trim();update(p=>({...p,draft:{...d,title,category:cat,total:qty,area,description:desc||who+' needs '+qty+' '+cat.toLowerCase()+' in '+area+'.',urgent:urg,image:photo||(who==='Animals'?'dogs':'blankets'),who}}));go('/review')}
-return <><Heading title={report?'Report a need':'Request help'} sub={report?'Tell us about someone nearby who needs help this winter.':'Get help for yourself or your family this winter.'}/><div className="split"><PhotoPanel image={report?'scene':'family'} title={report?'A need in your neighbourhood':'Winter essentials'} /><section className="panel stack"><h3>Who needs help?</h3><Choices items={report?['People','Animals']:['Just me','My family']} value={who} set={setWho}/><label>What do you need?<select value={cat} onChange={e=>setCat(e.target.value)}>{['Blankets','Food','Clothes','Shelter','Animal bedding'].map(x=><option key={x}>{x}</option>)}</select></label><div className="line"><b>Quantity</b><Count value={qty} onChange={setQty}/></div><label>Area<input value={area} onChange={e=>setArea(e.target.value)}/></label><label>Describe the need<textarea value={desc} placeholder="What would help, and where?" onChange={e=>setDesc(e.target.value)}/></label><label className="check"><input type="checkbox" checked={urg} onChange={e=>setUrg(e.target.checked)}/> Urgent request</label><PhotoInput set={setPhoto}/>{photo&&<Art className="thumb" name={photo}/>} {err&&<p role="alert">{err}</p>}<button className="btn" onClick={review}>{report?'Review report':'Review request'}<ArrowRight size={17}/></button></section></div></>}
-export function Review(){const {s,update,notify}=useApp();const d=s.draft;const go=useNavigate();return <><Heading title="Review report" back="/report"/><div className="split"><PhotoPanel image={d.image} title={d.title} sub={d.description}/><section className="panel stack"><div className="line"><h2>Request summary</h2><Link className="inline" to={(d.who==='People'||d.who==='Animals'?'/report':'/request')+'?edit'}>Edit</Link></div>{Object.entries({Category:d.category,Quantity:d.total,Location:d.area,Urgency:d.urgent?'High':'Normal'}).map(([k,v])=><div className="fact" key={k}><b>{k}</b>{v}</div>)}<p className="notice">Only the area is public.</p><button className="btn" onClick={()=>{const n:Need={...d,id:crypto.randomUUID(),done:0,distance:0};update(p=>({...p,needs:[n,...p.needs]}));notify('Request added to the community preview');go('/requests/'+n.id)}}>Post request <ArrowRight size={17}/></button></section></div></>}
-export function Discover({map=false,volunteer=false}:{map?:boolean,volunteer?:boolean}){const {s}=useApp();const [category,categorySet]=useState('All categories');const [radius,setRadius]=useState(parseFloat(s.prefs.radius));const [activity,act]=useState('Nearby');const [pin,setPin]=useState('blankets');const list=s.needs.filter(n=>(category==='All categories'||category===n.category)&&n.distance<=radius);const selected=list.find(n=>n.id===pin)||list[0];return <><Heading title={volunteer?'Help in person':'Nearby requests'} sub={volunteer?'Bring your own supplies directly to someone nearby.':'Find people and animals who need winter essentials around Jaipur.'}/><div className="toolbar">{volunteer?<Choices items={['Nearby','My activity']} value={activity} set={act}/>:<div className="choices"><Link className={!map?'chosen':''} to="/nearby">List</Link><Link className={map?'chosen':''} to="/map">Map</Link></div>}<select aria-label="Search radius" value={radius} onChange={e=>setRadius(+e.target.value)}>{[1,2,5,10].map(k=><option key={k} value={k}>Within {k} km</option>)}</select><select aria-label="Category" value={category} onChange={e=>categorySet(e.target.value)}>{['All categories',...new Set(s.needs.map(n=>n.category))].map(k=><option key={k}>{k}</option>)}</select></div>{activity==='My activity'?<Row to="/commitment" title="My commitment" detail={s.pledge.qty+' items pledged'}/>:map?<div className="split"><div className="map"><Art name="map" alt="Illustrated map of Jaipur"/><div className="map-pins">{list.map(n=><button className={selected?.id===n.id?'chosen':''} key={n.id} onClick={()=>setPin(n.id)}><MapPin size={14}/>{n.area}</button>)}</div></div>{selected?<NeedCard n={selected}/>:<p>No requests match these filters.</p>}</div>:<div className="cards">{list.map(n=><NeedCard key={n.id} n={n}/>)}{!list.length&&<p>No requests match these filters.</p>}</div>}</>}
-export function Detail(){const {s,update}=useApp();const {id}=useParams();const n=s.needs.find(x=>x.id===id);if(!n)return <><Heading title="Request unavailable"/><CTA to="/nearby">See nearby requests</CTA></>;const saved=s.saved.includes(n.id);return <><Heading title="Request details" back="/nearby"/><div className="split"><PhotoPanel image={n.id==='blankets'?'blankets':n.image} title={n.title} sub={n.area+' · '+n.distance+' km'}/><div className="panel stack"><div className="line"><span className="pill">{n.urgent?'Urgent':n.category}</span><button aria-label="Save request" aria-pressed={saved} onClick={()=>update(p=>({...p,saved:saved?p.saved.filter(i=>i!==n.id):[...p.saved,n.id]}))}><Heart fill={saved?'currentColor':'none'}/></button></div><h2>{n.title}</h2><p>{n.description}</p><Progress done={n.done} total={n.total}/><div className="fact">{n.done} of {n.total} delivered<b>{n.total-n.done} still needed</b></div><p className="notice">Message the reporter to confirm the need before you travel.</p><CTA secondary to="/chats/Riya">Chat with Riya</CTA>{n.done<n.total&&<CTA to={'/pledge/'+n.id}>Help personally</CTA>}</div></div></>}
-export function Offer(){return <><Heading title="Offer help" sub="How would you like to help?"/><div className="split">{[['give','Donate supplies','An NGO picks up your items and delivers them.','/donate'],['deliver','Volunteer','Bring your own supplies directly to someone nearby.','/volunteer']].map(([img,t,d,p])=><Link key={p} to={p} className="offer-card"><Art name={img}/><div><h2>{t} ↗</h2><p>{d}</p></div></Link>)}</div></>}
-export function Donate(){const {s,update}=useApp();const go=useNavigate();const [d,set]=useState(s.donation);return <><Heading title="Donate supplies" sub="Arrange an NGO pickup." back="/offer"/><div className="split"><PhotoPanel image={d.image} title={d.item} sub={d.condition}/><section className="panel stack"><PhotoInput set={image=>set({...d,image})}/><label>Item<input value={d.item} onChange={e=>set({...d,item:e.target.value})}/></label><div className="line"><b>Quantity</b><Count value={d.qty} onChange={qty=>set({...d,qty})}/></div><h3>Condition</h3><Choices items={['New','Gently used']} value={d.condition} set={condition=>set({...d,condition})}/><label>Pickup area<input value={d.area} onChange={e=>set({...d,area:e.target.value})}/></label><label>Pickup time<input value={d.time} onChange={e=>set({...d,time:e.target.value})}/></label><button className="btn" disabled={![d.item,d.area,d.time].every(x=>x.trim())} onClick={()=>{update(p=>({...p,donation:{...d,stage:0},plan:[0,0],planSaved:false}));go('/donations/track')}}>List donation <ArrowRight size={16}/></button></section></div></>}
+function PhotoPanel({image,title,sub}:{image:string,title:string,sub?:string}){
+  return <aside className="photo-panel">{image.startsWith('https://')?<img className="art" src={image} alt="Private attachment" referrerPolicy="no-referrer"/>:<Art name={image}/>}<div><h2>{title}</h2>{sub&&<p>{sub}</p>}</div></aside>;
+}
+
+type Extraction={summary:string;questions:string[];beneficiary?:string;locationHint?:string;items:(Omit<Resource,'quantity'>&{quantity:number|null})[]};
+const beneficiaryTypes=['Myself','My family','Someone else','Animal','Organisation or community'];
+const requestResource:Resource={category:'Blankets',name:'Blankets',quantity:1};
+const offerResource:OfferResource={category:'Clothes',name:'',quantity:1,condition:'Gently used'};
+
+export function RequestForm({report=false}:{report?:boolean}){
+  const {draft,setDraft}=useLive();
+  const {data:profile}=useProfile();
+  const go=useNavigate();
+  const [params]=useSearchParams();
+  const {state}=useLocation();
+  const assistant=(state?.assistant as AssistantReply|undefined)?.draft;
+  const editing=params.has('edit')?draft:null;
+  const [who,setWho]=useState(editing?.beneficiary || assistant?.beneficiary || (report?'Someone else':'My family'));
+  const [items,setItems]=useState<Resource[]>(editing?.items || (assistant?.items.length?assistant.items.map(item=>({...item,quantity:item.quantity??0})):[requestResource]));
+  const [loc,setLoc]=useState<LocationDraft>(editing?{...editing.location,latitude:String(editing.location.latitude),longitude:String(editing.location.longitude)}:{...blankLocation,area:assistant?.locationHint||'',city:profile?.city || ''});
+  const [desc,setDesc]=useState(editing?.description || assistant?.summary || '');
+  const [urg,setUrg]=useState(editing?.urgent || false);
+  const [requiredBy,setRequiredBy]=useState(localInputTime(editing?.requiredBy));
+  const [availability,setAvailability]=useState(editing?.availability || '');
+  const [contact,setContact]=useState(editing?.contact || '');
+  const [shelter,setShelter]=useState(editing?.shelter || '');
+  const [beneficiaryCount,setBeneficiaryCount]=useState(editing?.beneficiaryCount?.toString() || '');
+  const [photo,setPhoto]=useState<string>(editing?state?.photo||'':'');
+  const [ai,setAI]=useState<Extraction|undefined>(assistant||undefined);
+  const [error,setError]=useState('');
+  const extraction=useAction();
+
+  function review(){
+    try {
+      if(!desc.trim())throw new Error('Describe the need before reviewing.');
+      if(!availability.trim())throw new Error('Enter a time when you can coordinate.');
+      if(items.some(item=>!item.name.trim()||item.quantity<1))throw new Error('Enter a name and positive quantity for each item.');
+      const count=beneficiaryCount?Number(beneficiaryCount):undefined;
+      if(count!==undefined&&(!Number.isInteger(count)||count<1||count>10000))throw new Error('Enter a valid number of beneficiaries.');
+      const body:RequestInput={beneficiary:who,items,description:desc,urgent:urg,
+        location:validLocation(loc),requiredBy:toIso(requiredBy,'required-by time'),availability,contact,shelter,beneficiaryCount:count};
+      if(!extraction.requireSignIn())return;
+      setDraft(body);
+      go('/review',{state:{photo}});
+    } catch(failure) {
+      setError(message(failure));
+    }
+  }
+
+  async function extract(){
+    const result=await extraction.run<Extraction>('/ai/extract','POST',{text:desc,mode:'request'},false);
+    if(!result)return;
+    setAI(result);
+    if(result.beneficiary&&beneficiaryTypes.includes(result.beneficiary))setWho(result.beneficiary);
+    if(result.locationHint&&!loc.area)setLoc({...loc,area:result.locationHint});
+    if(result.items.length)setItems(result.items.map(item=>({...item,quantity:item.quantity??0})));
+  }
+
+  return <><Heading title={report?'Report a need':'Request help'} sub={report?'Tell us about someone nearby who needs help this winter.':'Get help for yourself or your family this winter.'}/>
+    <div className="split"><PhotoPanel image={report?'scene':'family'} title={report?'A need in your neighbourhood':'Winter essentials'}/><section className="panel stack">
+      <h3>Who needs help?</h3><Choices items={beneficiaryTypes} value={who} set={setWho}/>
+      <label>Describe the need<textarea maxLength={2000} value={desc} placeholder="What would help, and where?" onChange={e=>setDesc(e.target.value)}/></label>
+      <VoiceInput onText={value=>setDesc(value.slice(0,2000))}/>
+      <button className="btn secondary" disabled={!desc.trim()||extraction.pending} onClick={()=>void extract()}>{extraction.pending?'Preparing draft…':'Prepare draft with AI'}</button>
+      <Status error={extraction.error}/>
+      {ai&&<div className="notice"><p>{ai.summary}</p>{ai.questions.map(question=><p key={question}>{question}</p>)}<p>Review and correct the details before posting.</p></div>}
+      {items.map((item,index)=><section className="stack" key={index}>
+        <ResourceFields value={item} label="Resource name" set={next=>setItems(current=>current.map((value,i)=>i===index?next:value))}/>
+        {items.length>1&&<button className="inline" onClick={()=>setItems(current=>current.filter((_,i)=>i!==index))}>Remove item</button>}
+      </section>)}
+      <button className="inline" disabled={items.length>=15} onClick={()=>setItems(current=>[...current,requestResource])}>Add another item</button>
+      <LocationFields value={loc} set={setLoc}/>
+      <label>Required by<input type="datetime-local" value={requiredBy} onChange={e=>setRequiredBy(e.target.value)}/></label>
+      <label>Reporter availability<input maxLength={250} value={availability} onChange={e=>setAvailability(e.target.value)}/></label>
+      <label>Number of beneficiaries (if known)<input type="number" min={1} max={10000} value={beneficiaryCount} onChange={e=>setBeneficiaryCount(e.target.value)}/></label>
+      <label>Current shelter condition (optional)<input maxLength={250} value={shelter} onChange={e=>setShelter(e.target.value)}/></label>
+      <label>Private contact for coordination (optional)<input maxLength={250} value={contact} onChange={e=>setContact(e.target.value)}/></label>
+      <label className="check"><input type="checkbox" checked={urg} onChange={e=>setUrg(e.target.checked)}/> Urgent request</label>
+      {items.some(item=>['Medical assistance','Animal assistance'].includes(item.category))&&<p className="notice">Seek appropriate professional care for medical needs or injured animals.</p>}
+      <PhotoInput set={setPhoto}/>{photo&&<><Art className="thumb" name={photo}/><button className="inline" onClick={()=>setPhoto('')}>Remove photo</button></>}
+      <Status error={error}/><button className="btn" onClick={review}>{report?'Review report':'Review request'}<ArrowRight size={17}/></button>
+    </section></div></>;
+}
+
+export function Review(){
+  const {draft,setDraft}=useLive();
+  const {state}=useLocation();
+  const photo:string=state?.photo||'';
+  const action=useAction();
+  const go=useNavigate();
+  const [pending,setPending]=useState(false);
+  const [photoKey,setPhotoKey]=useState('');
+  const [error,setError]=useState('');
+  if(!draft)return <><Heading title="Review report" back="/report"/><p className="notice">Start a request to review it here.</p><CTA to="/report">Report a need</CTA></>;
+  const d=draft;
+  const back=['My family','Myself'].includes(d.beneficiary)?'/request':'/report';
+  const facts:Record<string,string>={Beneficiary:d.beneficiary,Location:d.location.area+', '+d.location.city,Urgency:d.urgent?'High':'Normal','Required by':formatTime(d.requiredBy),Availability:d.availability};
+  async function post(){
+    setPending(true);
+    setError('');
+    try{
+      const key=photo&&(photoKey||await uploadMedia('/media/photos/upload',await (await fetch(photo)).blob()));
+      if(key&&key!==photoKey)setPhotoKey(key);
+      const posted=await action.run<Need>('/requests','POST',{...d,photoKey:key||undefined});
+      if(posted){setDraft(null);go('/requests/'+posted.id)}
+    }catch(failure){setError(message(failure))}
+    finally{setPending(false)}
+  }
+  return <><Heading title="Review report" back={back}/><div className="split"><PhotoPanel image={photo||(d.beneficiary==='Animal'?'dogs':'blankets')} title="Request summary" sub={d.description}/><section className="panel stack">
+    <div className="line"><h2>Request summary</h2><Link className="inline" state={{photo}} to={back+'?edit'}>Edit</Link></div>
+    {Object.entries(facts).map(([label,value])=><div className="fact" key={label}><b>{label}</b>{value}</div>)}
+    {d.items.map((item,index)=><div className="fact" key={index}><b>{item.name}</b>{item.quantity}</div>)}
+    <p className="notice">Only the area is public. Photos are available to active participants.</p><Status error={error||action.error}/>
+    <button className="btn" disabled={pending||action.pending} onClick={()=>void post()}>Post request <ArrowRight size={17}/></button>
+  </section></div></>;
+}
+
+export function Discover({map=false,volunteer=false}:{map?:boolean,volunteer?:boolean}){
+  const {data:profile}=useProfile();
+  const [params]=useSearchParams();
+  const suggested=params.get('category')||'';
+  const [category,setCategory]=useState(categories.includes(suggested)?suggested:'All categories');
+  const [radius,setRadius]=useState<number>();
+  const [activity,setActivity]=useState('Nearby');
+  const [pin,setPin]=useState('');
+  const [priority,setPriority]=useState('');
+  const [beneficiary,setBeneficiary]=useState('');
+  const [outstanding,setOutstanding]=useState(false);
+  const selectedRadius=radius??(parseFloat(profile?.preferences.radius || '') || 5);
+  const nearby=useNearby(selectedRadius,category==='All categories'?undefined:category,{priority,beneficiary,outstanding});
+  const list=nearby.data || [];
+  const coordinates=nearby.origin?new URLSearchParams({...Object.fromEntries(Object.entries(nearby.origin).map(([key,value])=>[key,String(value)])),radius:String(selectedRadius)}):new URLSearchParams();
+  if(category!=='All categories')coordinates.set('category',category);
+  const offers=useRemote<NearbyOffer[]>(map?'/offers/nearby?'+coordinates:null);
+  const organisations=useRemote<Organisation[]>(map?'/organisations':null);
+  const opportunities=useRemote<Opportunity[]>(map?'/opportunities':null);
+  const groups=useRemote<DemandGroup[]>(map&&profile?.organisationId?'/groups':null);
+  const points:MapPoint[]=[
+    ...list.map(need=>({id:need.id,title:requestTitle(need),...need.location,kind:'need' as const})),
+    ...(offers.data||[]).map(offer=>({id:offer.id,title:offer.name,...offer.location,kind:'offer' as const})),
+    ...(organisations.data||[]).flatMap(org=>org.location?[{id:org.id,title:org.name,...org.location,kind:'organisation' as const}]:[]),
+    ...(opportunities.data||[]).map(row=>({id:row.id,title:row.title,...row.location,kind:'activity' as const})),
+    ...(groups.data||[]).map(group=>({...group,title:group.category+' · '+group.area,kind:'group' as const})),
+  ];
+  const active=points.find(point=>point.id===pin);
+  const selected=list.find(need=>need.id===pin)||(!active?list[0]:undefined);
+  return <><Heading title={volunteer?'Help in person':'Nearby requests'} sub={volunteer?'Bring your own supplies directly to someone nearby.':'Find people and animals who need winter essentials.'}/>
+    <div className="toolbar">
+      {volunteer?<Choices items={['Nearby','My activity']} value={activity} set={setActivity}/>:<div className="choices"><Link className={!map?'chosen':''} to="/nearby">List</Link><Link className={map?'chosen':''} to="/map">Map</Link></div>}
+      <select aria-label="Search radius" value={selectedRadius} disabled={!nearby.origin} onChange={e=>setRadius(+e.target.value)}>{[1,2,5,10].map(k=><option key={k} value={k}>Within {k} km</option>)}</select>
+      <select aria-label="Category" value={category} onChange={e=>setCategory(e.target.value)}>{['All categories',...categories].map(key=><option key={key}>{key}</option>)}</select>
+      <select aria-label="Beneficiary" value={beneficiary} onChange={e=>setBeneficiary(e.target.value)}><option value="">People and animals</option><option value="human">People</option><option value="animal">Animals</option></select>
+      <select aria-label="Priority" value={priority} onChange={e=>setPriority(e.target.value)}><option value="">Any priority</option><option value="urgent">Urgent</option><option value="high">High</option><option value="normal">Normal</option></select>
+      <label className="check"><input type="checkbox" checked={outstanding} onChange={e=>setOutstanding(e.target.checked)}/> Items available to pledge</label>
+      <button className="inline" onClick={nearby.locate}><MapPin size={16}/> Use my location</button>
+      {volunteer&&<Link className="inline" to="/opportunities">Organisation activities</Link>}
+    </div>
+    <Status loading={nearby.loading} error={nearby.error||nearby.locationError}/>
+    {activity==='My activity'?<Row to="/commitment" title="My commitments"/>:map?<div className="split"><div className="map"><LazyMap points={points} initial={nearby.origin} selected={pin||selected?.id} onSelect={point=>setPin(point.id)}/></div>
+      {selected?<LiveNeedCard need={selected}/>:active?<section className="panel stack"><h2>{active.title}</h2>
+        {active.kind==='activity'?<CTA to={'/opportunities/'+active.id}>View activity</CTA>:active.kind==='organisation'?<p>{organisations.data?.find(org=>org.id===active.id)?.description||'Community organisation'}</p>:
+        active.kind==='group'?<p>{groups.data?.find(group=>group.id===active.id)?.outstanding} outstanding items</p>:
+        <p>{offers.data?.find(offer=>offer.id===active.id)?.available} available</p>}</section>:!nearby.loading&&!nearby.error&&<p>No requests match these filters.</p>}</div>:<div className="cards">{list.map(need=><LiveNeedCard need={need} key={need.id}/>)}{!list.length&&!nearby.loading&&!nearby.error&&<p>No requests match these filters.</p>}</div>}
+  </>;
+}
+
+export function Detail(){
+  const {id}=useParams();
+  const result=useRemote<Need>(id?'/requests/'+encodeURIComponent(id):null);
+  const {data:profile}=useProfile();
+  const owned=useRemote<Need[]>(profile?'/profile/requests':null);
+  const action=useAction();
+  const [editing,setEditing]=useState(false);
+  const need=result.data;
+  const isReporter=owned.data?.some(request=>request.id===id);
+  return <><Heading title="Request details" back="/nearby"/><Status {...result}/>
+    {need&&<div className="split"><PhotoPanel image={requestImage(need)} title={requestTitle(need)} sub={need.location.area+' · '+need.location.city}/><div className="panel stack">
+      <div className="line"><span className="pill">{need.urgent?'Urgent':need.items[0]?.category}</span><SaveRequest id={need.id}/></div>
+      <h2>{requestTitle(need)}</h2><p>{need.description}</p><p>Required by {formatTime(need.requiredBy)}</p>
+      {need.weather&&<div className="notice">Suggested priority: {need.priority}. Overnight forecast: {need.weather.forecastMinimum}°C. <a href="https://open-meteo.com/">Weather by Open-Meteo</a></div>}
+      {need.items.map(item=><div className="stack" key={item.id}><b>{item.name}</b>
+        <Progress done={item.delivered} total={item.total}/>
+        <div className="fact">{item.delivered} of {item.total} delivered · {item.reserved} pledged<b>{item.outstanding} available</b></div>
+      </div>)}
+      <p className="notice">Coordinate with the reporter before you travel.</p>
+      <CTA secondary to={'/requests/'+need.id+'/coordination'}>View coordination details</CTA>
+      {need.items.some(item=>item.outstanding>0)&&<CTA to={'/pledge/'+need.id}>Help personally</CTA>}
+      {profile?.organisationId&&!need.organisationId&&<button className="btn secondary" disabled={action.pending} onClick={()=>void action.run('/requests/'+need.id+'/adopt','POST',{})}>Coordinate this request</button>}
+      {isReporter&&(!editing?<button className="inline" onClick={()=>setEditing(true)}>Edit request</button>:
+        <EditRequest key={need.id} need={need} close={()=>setEditing(false)}/>)}
+      <Status error={action.error}/>
+    </div></div>}
+  </>;
+}
+
+function EditRequest({need,close}:{need:Need;close:()=>void}){
+  const [description,setDescription]=useState(need.description);
+  const [requiredBy,setRequiredBy]=useState(localInputTime(need.requiredBy));
+  const [urgent,setUrgent]=useState(need.urgent);
+  const [itemId,setItemId]=useState(need.items[0]?.id);
+  const [quantities,setQuantities]=useState<Record<string,number>>({});
+  const [error,setError]=useState('');
+  const action=useAction();
+  const item=need.items.find(value=>value.id===itemId);
+  const quantity=item?quantities[item.id]??item.total:0;
+  return <form className="stack" onSubmit={async e=>{
+    e.preventDefault();
+    let timestamp:string;
+    try{timestamp=toIso(requiredBy,'required-by time')}catch(failure){setError(message(failure));return}
+    const edited=await action.run('/requests/'+need.id,'PATCH',{description,requiredBy:timestamp,urgent,
+      ...(item&&quantity!==item.total?{itemId:item.id,quantity}:{})});
+    if(edited)close();
+  }}>
+    <label>Description<textarea required maxLength={2000} value={description} onChange={e=>setDescription(e.target.value)}/></label>
+    <label>Required by<input type="datetime-local" required value={requiredBy} onChange={e=>setRequiredBy(e.target.value)}/></label>
+    <label className="check"><input type="checkbox" checked={urgent} onChange={e=>setUrgent(e.target.checked)}/> Urgent request</label>
+    {item&&<>
+      {need.items.length>1&&<label>Resource<select value={item.id} onChange={e=>{setQuantities({});setItemId(e.target.value)}}>
+        {need.items.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}
+      </select></label>}
+      <div className="line"><b>Update quantity</b><Count value={quantity} min={Math.max(1,item.reserved+item.delivered)} max={10000}
+        onChange={value=>setQuantities({[item.id]:value})}/></div>
+    </>}
+    <Status error={error||action.error}/><button className="btn" disabled={action.pending}>Save request</button>
+  </form>;
+}
+
+export function Coordination(){
+  const {id}=useParams();
+  const {signedIn}=useLive();
+  const result=useRemote<{location:Location;availability:string;contact:string}>(signedIn&&id?'/requests/'+encodeURIComponent(id)+'/coordination':null);
+  const details=result.data;
+  const request=useRemote<Need>(details&&id?'/requests/'+id:null);
+  const photo=useRemote<{url:string}>(details&&request.data?.hasPhoto&&id?'/requests/'+id+'/photo':null);
+  return <><Heading title="Coordinate delivery" back={'/requests/'+id}/><section className="panel stack"><Status {...result}/>
+    {!signedIn&&<CTA to={'/signin?next='+encodeURIComponent('/requests/'+id+'/coordination')}>Sign in to continue</CTA>}
+    {details&&<>
+      <div className="fact"><MapPin size={16}/>{details.location.area}, {details.location.city}</div>
+      {details.location.landmark&&<div className="fact"><b>Landmark</b>{details.location.landmark}</div>}
+      {details.location.address&&<div className="fact"><b>Address</b>{details.location.address}</div>}
+      {details.availability&&<div className="fact"><b>Reporter availability</b>{details.availability}</div>}
+      <div className="fact"><b>Contact</b>{details.contact||'No contact details were shared.'}</div>
+      {photo.data&&<img className="thumb" src={photo.data.url} alt="Private request attachment" referrerPolicy="no-referrer"/>}
+    </>}
+  </section></>;
+}
+
+export function Offer(){
+  return <><Heading title="Offer help" sub="How would you like to help?"/><div className="split">{[['give','Donate supplies','List winter supplies and choose how to get them to people who need them.','/donate'],['deliver','Volunteer','Bring your own supplies directly to someone nearby.','/volunteer']].map(([image,title,description,path])=><Link key={path} to={path} className="offer-card"><Art name={image}/><div><h2>{title} ↗</h2><p>{description}</p></div></Link>)}</div></>;
+}
+
+export function Donate(){
+  const {state}=useLocation();
+  const assistant=(state?.assistant as AssistantReply|undefined)?.draft;
+  const {data:profile}=useProfile();
+  const go=useNavigate();
+  const action=useAction();
+  const extraction=useAction();
+  const [items,setItems]=useState<OfferResource[]>(assistant?.items.length?assistant.items.map(item=>({...item,quantity:item.quantity??0,condition:'Gently used'})):[offerResource]);
+  const [photo,setPhoto]=useState('');
+  const [loc,setLoc]=useState({...blankLocation,area:assistant?.locationHint||'',city:profile?.city||''});
+  const [start,setStart]=useState('');
+  const [until,setUntil]=useState('');
+  const [delivery,setDelivery]=useState<Offer['delivery']>('pickup');
+  const [organisationId,setOrganisation]=useState('');
+  const organisations=useRemote<Organisation[]>(delivery!=='personal'?'/organisations':null);
+  const selectedOrganisation=organisations.data?.find(row=>row.id===organisationId);
+  const [contact,setContact]=useState('');
+  const [instructions,setInstructions]=useState('');
+  const [description,setDescription]=useState(assistant?.summary||'');
+  const [ai,setAI]=useState<Extraction>();
+  const [error,setError]=useState('');
+  const [uploading,setUploading]=useState(false);
+  const [photoKey,setPhotoKey]=useState('');
+  async function submit(){
+    let location:Location;
+    let availableFrom:string;
+    let availableUntil:string;
+    try {
+      location=validLocation(loc);
+      availableFrom=toIso(start,'availability start');
+      availableUntil=toIso(until,'availability end');
+      if(availableFrom>=availableUntil)throw new Error('Availability must end after it starts.');
+      if(items.some(item=>!item.name.trim()||item.quantity<1))throw new Error('Enter an item name and quantity for each donation.');
+      if(delivery==='drop_off'&&!organisationId)throw new Error('Choose a participating organisation for drop-off.');
+    }catch(failure){setError(message(failure));return}
+    if(!action.requireSignIn())return;
+    setError('');
+    setUploading(true);
+    try{
+      const key=photo&&(photoKey||await uploadMedia('/media/photos/upload',await (await fetch(photo)).blob()));
+      if(key&&key!==photoKey)setPhotoKey(key);
+      const saved=await action.run<{offers:Offer[]}>('/offers','POST',{items,location,availableFrom,availableUntil,delivery,contact,instructions,photoKey:key||undefined,organisationId:delivery==='personal'?'':organisationId});
+      if(saved?.offers.length)go('/donations/track?offer='+saved.offers[0].id);
+    }catch(failure){setError(message(failure))}
+    finally{setUploading(false)}
+  }
+
+  return <><Heading title="Donate supplies" sub="List your available winter supplies." back="/offer"/><div className="split">
+    <PhotoPanel image={photo||'pickup'} title={items[0]?.name||'Winter supplies'} sub={items[0]?.condition}/>
+    <section className="panel stack">
+      <PhotoInput set={value=>{setPhoto(value);setPhotoKey('')}}/>{photo&&<button className="inline" onClick={()=>{setPhoto('');setPhotoKey('')}}>Remove photo</button>}
+      <label>Describe what you can donate<textarea maxLength={2000} value={description} onChange={e=>setDescription(e.target.value)}/></label>
+      <button className="btn secondary" disabled={!description.trim()||extraction.pending} onClick={async()=>{
+        const result=await extraction.run<Extraction>('/ai/extract','POST',{text:description,mode:'offer'},false);
+        if(!result)return;
+        setAI(result);
+        if(result.items.length)setItems(result.items.map(item=>({...item,quantity:item.quantity??0,condition:'Gently used'})));
+      }}>Prepare draft with AI</button><Status error={extraction.error}/>
+      {ai&&<div className="notice"><p>{ai.summary}</p>{ai.questions.map(question=><p key={question}>{question}</p>)}<p>Review the details before listing your donation.</p></div>}
+      {items.map((item,index)=><section className="stack" key={index}>
+        <ResourceFields value={item} categoryLabel="Resource category" label="Item" set={next=>setItems(current=>current.map((value,i)=>i===index?next:value))}/>
+        <h3>Condition</h3><Choices items={['New','Gently used']} value={item.condition} set={condition=>setItems(current=>current.map((value,i)=>i===index?{...value,condition:condition as OfferResource['condition']}:value))}/>
+        {items.length>1&&<button className="inline" onClick={()=>setItems(current=>current.filter((_,i)=>i!==index))}>Remove item</button>}
+      </section>)}
+      <button className="inline" disabled={items.length>=15} onClick={()=>setItems(current=>[...current,offerResource])}>Add another item</button>
+      <LocationFields areaLabel="Pickup area" value={loc} set={setLoc}/>
+      <label>Available from<input type="datetime-local" value={start} onChange={e=>setStart(e.target.value)}/></label>
+      <label>Available until<input type="datetime-local" value={until} onChange={e=>setUntil(e.target.value)}/></label>
+      <label>Delivery preference<select value={delivery} onChange={e=>setDelivery(e.target.value as Offer['delivery'])}><option value="pickup">NGO pickup</option><option value="personal">I can deliver</option><option value="drop_off">I can drop it off</option></select></label>
+      {delivery!=='personal'&&<><label>Participating organisation<select value={organisationId} onChange={e=>setOrganisation(e.target.value)}>
+        <option value="">{delivery==='pickup'?'Any participating organisation':'Choose an organisation'}</option>
+        {organisations.data?.map(row=><option key={row.id} value={row.id}>{row.name} · {row.city||row.location?.city}</option>)}
+      </select></label><Status {...organisations}/>
+      {selectedOrganisation&&<div className="notice">{[selectedOrganisation.location?.area,selectedOrganisation.collectionHours,
+        selectedOrganisation.categories?.join(', '),selectedOrganisation.contact].filter(Boolean).map(value=><p key={value}>{value}</p>)}</div>}</>}
+      <label>Private contact for coordination (optional)<input maxLength={250} value={contact} onChange={e=>setContact(e.target.value)}/></label>
+      <label>Instructions (optional)<input maxLength={400} value={instructions} onChange={e=>setInstructions(e.target.value)}/></label>
+      <Status error={error||action.error}/><button className="btn" disabled={uploading||action.pending} onClick={()=>void submit()}>List donation <ArrowRight size={16}/></button>
+    </section>
+  </div></>;
+}
+
 const stages=['Donation listed','Accepted by NGO','Pickup scheduled','Collected','Delivered'];
-export function Track(){const {s}=useApp();const d=s.donation;return <><Heading title="Track donation" back="/profile"/><div className="split"><PhotoPanel image={d.image} title={d.qty+' '+d.item.toLowerCase()} sub={d.area+' · '+d.time}/><section className="panel stack"><h2>{stages[d.stage]}</h2><ol className="timeline">{stages.map((x,i)=><li className={i<=d.stage?'complete':''} key={x}><Check size={15}/>{x}</li>)}</ol><Row title="Umeed Foundation" detail="Verified NGO · Jaipur" to="/ngo"/><CTA to="/chats/Umeed Foundation">Chat with NGO</CTA></section></div></>}
-export function Contribution(){const {s,update}=useApp();const {id}=useParams();const n=s.needs.find(x=>x.id===id) || s.needs[0];return <PledgeForm key={n.id} n={n} save={(qty,time)=>update(p=>({...p,pledge:{id:n.id,qty,time}}))}/>}
+const stageKeys=['listed','accepted','scheduled','collected','delivered'];
 
-function PledgeForm({n,save}:{n:Need,save:(qty:number,time:string)=>void}){const remaining=n.total-n.done;const [qty,set]=useState(Math.min(2,remaining));const [time,st]=useState('Today, 6 pm');const go=useNavigate();return <><Heading title="Your contribution" back={'/requests/'+n.id}/><div className="split"><PhotoPanel image={n.image} title={n.title} sub={n.done+' of '+n.total+' delivered'}/><section className="panel stack"><h2>How much can you bring?</h2><Choices items={['Some items','All '+remaining]} value={qty===remaining?'All '+remaining:'Some items'} set={v=>set(v.startsWith('All')?remaining:Math.max(1,remaining-1))}/><Count value={qty} max={remaining} onChange={set}/><p>{remaining-qty} still needed after this pledge.</p><label>Delivery time<input value={time} onChange={e=>st(e.target.value)}/></label><p className="notice">Confirm the location with Riya before you travel.</p><button className="btn" disabled={!time.trim()||remaining<=0} onClick={()=>{save(qty,time);go('/commitment')}}>Pledge {qty} {n.category.toLowerCase()}</button></section></div></>}
-export function Commitment(){const {s,update,notify}=useApp();const n=s.needs.find(x=>x.id===s.pledge.id)!;const go=useNavigate();const [qty,set]=useState(Math.min(n.total-n.done,s.pledge.qty));return <><Heading title="My commitment" back="/volunteer"/><div className="split"><PhotoPanel image="deliver" title={'You pledged '+s.pledge.qty+' '+n.category.toLowerCase()} sub={n.area+' · '+s.pledge.time}/><div className="panel stack"><Row to="/chats/Riya" title="Message Riya" detail="Reporter"/><h2>Update delivery</h2><p>How many did you deliver?</p><Count value={qty} max={Math.min(s.pledge.qty,n.total-n.done)} onChange={set}/><CTA secondary to="/ai/update">Update by voice or text</CTA><button className="btn" disabled={qty<=0} onClick={()=>{update(p=>({...p,pending:{id:n.id,qty}}));notify('Delivery awaiting confirmation');go('/my-requests')}}>Submit for confirmation</button></div></div></>}
-export function Ngo(){const {s}=useApp();const [tab,set]=useState('Donations');return <><Heading title="NGO dashboard" sub="Umeed Foundation · Jaipur"/><div className="ngo-hero"><div><span className="kicker">VERIFIED ORGANISATION</span><h2>Umeed Foundation</h2><p>Community collections and deliveries</p></div><Art name="org"/></div><div className="toolbar"><Choices items={['Donations','Requests','Stock']} value={tab} set={set}/></div>{tab==='Requests'?<div className="cards">{s.needs.map(n=><NeedCard key={n.id} n={n}/>)}</div>:<div className="panel stack"><h2>{tab==='Stock'?'Inventory':'Available for pickup'}</h2><div className="line"><Art name={s.donation.image} className="thumb"/><Row title={s.donation.qty+' '+s.donation.item.toLowerCase()} detail={s.donation.area+' · '+stages[s.donation.stage]} to={tab==='Stock'?'/distribution':'/pickup'}/></div><CTA secondary to="/distribution">Plan distribution</CTA></div>}</>}
-export function Pickup(){const {s,update,notify}=useApp();const d=s.donation;const go=useNavigate();return <><Heading title="Pickup details" back="/ngo"/><div className="split"><PhotoPanel image={d.image} title={d.qty+' '+d.item.toLowerCase()} sub={d.condition}/><div className="panel stack"><h2>Collection details</h2><div className="fact"><UserIcon/>{s.profile} · Donor</div><div className="fact"><MapPin/>{d.area}, Jaipur</div><div className="fact"><Clock/>{d.time}</div><p className="notice">Contact the donor before pickup.</p><CTA secondary to="/chats/Anushka">Chat with donor</CTA><button className="btn" onClick={()=>{if(d.stage<2){update(p=>({...p,donation:{...d,stage:2}}));notify('Pickup accepted and scheduled')}else{update(p=>({...p,donation:{...d,stage:Math.max(3,d.stage)}}));go('/distribution')}}}>{d.stage<2?'Accept pickup':d.stage===2?'Mark collected':'Plan distribution'}</button></div></div></>}
-const UserIcon=Package;
-export function Distribution(){const {s,update,notify}=useApp();const [a,set]=useState([...s.plan]);const total=s.donation.qty;const sum=a[0]+a[1];return <><Heading title="Plan distribution" back="/ngo" sub={total+' '+s.donation.item.toLowerCase()+' available for allocation.'}/><div className="split"><section className="panel stack"><h2>Matching requests</h2>{['Family of three','Two adults'].map((t,i)=><div className="match" key={t}><Art name={i?'two':'three'}/><div><h3>{t}</h3><p>{i?'Sindhi Camp':'Bani Park'}</p><Count min={0} max={total-sum+a[i]} value={a[i]} onChange={v=>set(a.map((x,j)=>i===j?v:x))}/></div></div>)}</section><section className="panel stack"><h2>{sum} of {total} allocated</h2><Progress done={sum} total={total}/><p className="notice">Confirm both locations with reporters.</p><CTA secondary to="/chats/Riya">Message reporters</CTA><button className="btn" disabled={!sum||sum>total} onClick={()=>{update(p=>({...p,plan:a,planSaved:true}));notify('Delivery plan saved')}}>{s.planSaved?'Update delivery plan':'Save delivery plan'}</button></section></div></>}
+export function Track(){
+  const {signedIn}=useLive();
+  const result=useRemote<Offer[]>(signedIn?'/offers?mine=true':null);
+  const [params]=useSearchParams();
+  const d=result.data?.find(offer=>offer.id===params.get('offer'))||result.data?.[0];
+  const photo=useRemote<{url:string}>(d?.hasPhoto?'/offers/'+d.id+'/photo':null);
+  const stage=d?stageKeys.indexOf(d.status):-1;
+  return <><Heading title="Track donation" back="/profile"/><Status {...result}/>
+    {!signedIn&&<CTA to="/signin?next=%2Fdonations%2Ftrack">Sign in to see your donations</CTA>}
+    {result.data?.length===0&&<><p className="notice">You haven’t listed a donation yet.</p><CTA to="/donate">List a donation</CTA></>}
+    {d&&<div className="split"><PhotoPanel image={photo.data?.url||'pickup'} title={d.total+' '+d.name.toLowerCase()} sub={d.location.area+' · '+formatTime(d.availableFrom)}/>
+      <section className="panel stack"><h2>{stages[stage]||d.status}</h2><ol className="timeline">{stages.map((label,i)=><li className={i<=stage?'complete':''} key={label}><Check size={15}/>{label}</li>)}</ol>
+        <p>{d.available} available of {d.total}</p>
+        {d.available>0&&<CTA to={'/distribution?offer='+d.id}>Review matching requests</CTA>}
+        {result.data?.filter(offer=>offer.id!==d.id).map(offer=><Row key={offer.id} title={offer.name} detail={offer.status} to={'/donations/track?offer='+offer.id}/>)}
+      </section></div>}
+  </>;
+}
+
+export function Contribution(){
+  const {id}=useParams();
+  const result=useRemote<Need>(id?'/requests/'+encodeURIComponent(id):null);
+  const n=result.data;
+  return n?<PledgeForm key={n.id} need={n}/>:<><Heading title="Your contribution" back="/nearby"/><Status {...result}/></>;
+}
+
+function PledgeForm({need}:{need:Need}){
+  const active=need.items.filter(item=>item.outstanding>0);
+  const [chosen,setChosen]=useState('');
+  const item=active.find(row=>row.id===chosen)||active[0];
+  const [count,setCount]=useState(1);
+  const [time,setTime]=useState('');
+  const [error,setError]=useState('');
+  const action=useAction();
+  const go=useNavigate();
+  const remaining=item?.outstanding||0;
+  const quantity=Math.min(count,remaining);
+  async function submit(){
+    if(!item)return;
+    let deliveryTime:string;
+    try{deliveryTime=toIso(time,'delivery time')}catch(failure){setError(message(failure));return}
+    setError('');
+    const saved=await action.run<{allocations:Allocation[]}>('/allocations','POST',{itemId:item.id,quantity,deliveryTime});
+    if(saved?.allocations.length)go('/commitment?allocation='+saved.allocations[0].id);
+  }
+  return <><Heading title="Your contribution" back={'/requests/'+need.id}/><div className="split"><PhotoPanel image={requestImage(need)} title={requestTitle(need)} sub={item?item.delivered+' of '+item.total+' delivered':undefined}/><section className="panel stack">
+    <h2>How much can you bring?</h2>
+    {active.length>1&&<label>Resource<select value={item?.id} onChange={e=>{setChosen(e.target.value);setCount(1)}}>{active.map(row=><option value={row.id} key={row.id}>{row.name}</option>)}</select></label>}
+    {item?<><Choices items={['Some items','All '+remaining]} value={quantity===remaining?'All '+remaining:'Some items'} set={value=>setCount(value.startsWith('All')?remaining:1)}/>
+      <Count value={quantity} max={remaining} onChange={setCount}/><p>{remaining-quantity} still available after this pledge.</p>
+      <label>Delivery time<input type="datetime-local" value={time} onChange={e=>setTime(e.target.value)}/></label>
+      <p className="notice">Confirm the location with the reporter before you travel.</p><Status error={error||action.error}/>
+      <button className="btn" disabled={action.pending} onClick={()=>void submit()}>Pledge {quantity} {item.name.toLowerCase()}</button>
+    </>:<p>All items are currently pledged or delivered.</p>}
+  </section></div></>;
+}
+
+export function Commitment(){
+  const {signedIn}=useLive();
+  const result=useRemote<Allocation[]>(signedIn?'/allocations':null);
+  const [params]=useSearchParams();
+  const allocations=result.data?.filter(item=>item.mine||item.coordinator)||[];
+  const current=allocations.find(item=>item.id===params.get('allocation'))||allocations[0];
+  return <><Heading title="My commitment" back="/volunteer"/><Status {...result}/>
+    {!signedIn&&<CTA to="/signin?next=%2Fcommitment">Sign in to see your commitments</CTA>}
+    {current?<CommitmentPanel key={current.id} allocation={current}/>:result.data&&<p className="notice">You haven’t made a commitment yet.</p>}
+    {allocations.filter(item=>item.id!==current?.id).map(item=><Row key={item.id} title={formatTime(item.deliveryTime)} detail={item.status} to={'/commitment?allocation='+item.id}/>)}
+  </>;
+}
+
+function CommitmentPanel({allocation}:{allocation:Allocation}){
+  const result=useRemote<Need>('/requests/'+allocation.requestId);
+  const action=useAction();
+  const item=result.data?.items.find(value=>value.id===allocation.itemId);
+  const remaining=allocation.received>0?Math.min(allocation.reserved,allocation.received):allocation.reserved;
+  const [count,setCount]=useState(1);
+  return <><Status {...result}/>{item&&<div className="split"><PhotoPanel image="deliver" title={'You pledged '+allocation.quantity+' '+item.name.toLowerCase()} sub={result.data?.location.area+' · '+formatTime(allocation.deliveryTime)}/><div className="panel stack">
+    <Row to={'/requests/'+allocation.requestId+'/coordination'} title="Contact reporter"/>
+    <Row to={'/chats/'+allocation.id} title="Message about this contribution"/>
+    <h2>Update delivery</h2><p>{allocation.delivered} confirmed of {allocation.quantity} pledged</p>
+    {allocation.pending>0&&<p className="notice">{allocation.pending} awaiting confirmation.</p>}
+    {allocation.canConfirm&&<CTA to={'/confirm?allocation='+allocation.id}>Review delivery</CTA>}
+    {(allocation.canSubmit||allocation.canReceive)&&<><p>{allocation.canReceive?'How many items were collected or delivered?':'How many did you deliver?'}</p><Count value={Math.min(count,allocation.reserved)} max={allocation.reserved} onChange={setCount}/></>}
+    {allocation.canSubmit&&<>
+      <button className="btn" disabled={action.pending} onClick={()=>void action.run('/allocations/'+allocation.id,'PATCH',{action:'submit',quantity:Math.min(count,remaining)})}>Submit for confirmation</button>
+    </>}
+    {allocation.canReceive&&<button className="btn secondary" disabled={action.pending} onClick={()=>void action.run('/allocations/'+allocation.id,'PATCH',{action:'receive',quantity:Math.min(count,allocation.reserved-allocation.pending-allocation.received)})}>Mark received</button>}
+    {allocation.canCancel&&<button className="inline" disabled={action.pending} onClick={()=>void action.run('/allocations/'+allocation.id,'PATCH',{action:'cancel'})}>Cancel remaining pledge</button>}
+    <Status error={action.error}/>
+  </div></div>}</>;
+}
+
+export function Ngo(){
+  const {signedIn}=useLive();
+  const profile=useProfile();
+  const organisation=profile.data?.organisationId;
+  const orgResult=useRemote<{id:string;name:string}[]>(organisation?'/organisations':null);
+  const name=orgResult.data?.find(org=>org.id===organisation)?.name||'Organisation';
+  const [tab,setTab]=useState('Donations');
+  const offers=useRemote<Offer[]>(organisation&&['Donations','Stock'].includes(tab)?'/offers':null);
+  const requests=useRemote<Need[]>(organisation&&tab==='Requests'?'/requests':null);
+  const groups=useRemote<DemandGroup[]>(organisation&&tab==='Grouped demand'?'/groups':null);
+  const stock=tab==='Stock';
+  const list=offers.data?.filter(offer=>stock?offer.organisationId===organisation&&offer.status==='collected':offer.delivery!=='personal'&&offer.status!=='collected'&&offer.status!=='delivered');
+  return <><Heading title="NGO dashboard" sub={organisation?name:undefined}/><Status {...profile}/>
+    {!signedIn&&<CTA to="/signin?next=%2Fngo">Sign in with an organisation account</CTA>}
+    {profile.data&&!organisation&&<p className="notice">This dashboard is available to organisation accounts.</p>}
+    {organisation&&<><div className="ngo-hero"><div><span className="kicker">VERIFIED ORGANISATION</span><h2>{name}</h2><p>Community collections and deliveries</p></div><Art name="org"/></div>
+      <div className="toolbar"><Choices items={['Donations','Requests','Stock','Grouped demand']} value={tab} set={setTab}/><Link className="inline" to="/commitment">Active assistance</Link><Link className="inline" to="/opportunities/new">Publish an activity</Link><Link className="inline" to="/report">Publish an organisation need</Link></div>
+      <Status loading={offers.loading||requests.loading||groups.loading} error={offers.error||requests.error||groups.error||orgResult.error}/>
+      {tab==='Requests'?<div className="cards">{requests.data?.map(need=><LiveNeedCard key={need.id} need={need}/>)}</div>:
+        tab==='Grouped demand'?<div className="cards">{groups.data?.map(group=><article key={group.id} className="panel stack">
+          <h2>{group.category} · {group.area}</h2><p>{group.outstanding} available to pledge across {group.requestCount} requests within {group.radius} km.</p>
+          {group.forecastMinimum!==null&&<p>Overnight forecast: {group.forecastMinimum}°C. <a href="https://open-meteo.com/">Weather by Open-Meteo</a></p>}
+          {group.requestIds.map((id,index)=><Row key={id} title={'View request '+(index+1)} to={'/requests/'+id}/>)}
+        </article>)}{groups.data?.length===0&&<p>No outstanding demand in this area.</p>}</div>:
+        <div className="panel stack"><h2>{stock?'Inventory':'Available for pickup'}</h2>
+          {list?.map(offer=><div className="line" key={offer.id}><Art name="pickup" className="thumb"/><Row title={offer.available+' '+offer.name.toLowerCase()} detail={offer.location.area+' · '+offer.status} to={(stock?'/distribution':'/pickup')+'?offer='+offer.id}/></div>)}
+          {list?.length===0&&<p>No {stock?'collected items':'pickup offers'} to show.</p>}
+        </div>}
+    </>}
+  </>;
+}
+
+export function Pickup(){
+  const [params]=useSearchParams();
+  const id=params.get('offer');
+  const result=useRemote<Offer>(id?'/offers/'+encodeURIComponent(id):null);
+  const action=useAction();
+  const d=result.data;
+  const org=useProfile().data?.organisationId;
+  const canCollect=d?.status==='scheduled'&&d.organisationId===org;
+  const canAccept=d&&['accepted','listed'].includes(d.status)&&org;
+  return <><Heading title="Pickup details" back="/ngo"/><Status {...result}/>{!id&&<CTA to="/ngo">Choose a pickup</CTA>}
+    {d&&<div className="split"><PhotoPanel image="pickup" title={d.total+' '+d.name.toLowerCase()} sub={d.condition}/><div className="panel stack">
+      <h2>Collection details</h2><div className="fact"><Package/>{d.status}</div><div className="fact"><MapPin/>{d.location.area}, {d.location.city}</div><div className="fact"><Clock/>{formatTime(d.availableFrom)} – {formatTime(d.availableUntil)}</div>
+      {d.location.address&&<div className="fact">{d.location.address}</div>}{d.contact&&<div className="fact">{d.contact}</div>}
+      {d.instructions&&<p className="notice">{d.instructions}</p>}
+      {canAccept&&<button className="btn" disabled={action.pending} onClick={()=>void action.run('/offers/'+d.id,'PATCH',{status:'scheduled'})}>{d.delivery==='drop_off'?'Accept drop-off':'Accept pickup'}</button>}
+      {canCollect&&<button className="btn" disabled={action.pending} onClick={()=>void action.run('/offers/'+d.id,'PATCH',{status:'collected'})}>{d.delivery==='drop_off'?'Mark received':'Mark collected'}</button>}
+      {d.status==='collected'&&<CTA to={'/distribution?offer='+d.id}>Plan distribution</CTA>}
+      <Status error={action.error}/>
+    </div></div>}
+  </>;
+}
+
+export function Distribution(){
+  const [params]=useSearchParams();
+  const id=params.get('offer');
+  const offer=useRemote<Offer>(id?'/offers/'+encodeURIComponent(id):null);
+  const matches=useRemote<Match[]>(id?'/offers/'+encodeURIComponent(id)+'/matches':null);
+  return <><Heading title="Plan distribution" back="/offer" sub={offer.data?offer.data.available+' '+offer.data.name+' available for allocation.':undefined}/>
+    {!id&&<CTA to="/donations/track">Choose a donation</CTA>}
+    <Status loading={offer.loading||matches.loading} error={offer.error||matches.error}/>
+    {offer.data&&matches.data&&<MatchPlan key={offer.data.id} offer={offer.data} matches={matches.data}/>}
+  </>;
+}
+
+function MatchPlan({offer,matches}:{offer:Offer;matches:Match[]}){
+  const [plan,setPlan]=useState<Record<string,number>>({});
+  const [time,setTime]=useState('');
+  const [error,setError]=useState('');
+  const action=useAction();
+  const go=useNavigate();
+  const quantity=(match:Match)=>plan[match.itemId]??match.quantity;
+  const sum=matches.reduce((total,match)=>total+quantity(match),0);
+  async function submit(){
+    let deliveryTime:string;
+    try{deliveryTime=toIso(time,'delivery time')}catch(failure){setError(message(failure));return}
+    setError('');
+    const saved=await action.run<{allocations:Allocation[]}>('/allocations','POST',{
+      offerId:offer.id,deliveryTime,
+      allocations:matches.filter(match=>quantity(match)>0).map(match=>({itemId:match.itemId,quantity:quantity(match)})),
+    });
+    if(saved?.allocations.length)go('/commitment?allocation='+saved.allocations[0].id);
+  }
+  useEffect(()=>{setPlan({})},[offer.available]);
+  return <div className="split"><section className="panel stack"><h2>Matching requests</h2>
+    {matches.map(match=><div className="match" key={match.itemId}><Art name={match.category==='Animal bedding'?'dogs':'blankets'}/><div><h3>{match.name}</h3><p>{match.area} · {match.distance} km</p><small>{match.reasons.join(' · ')}</small>
+      <Count min={0} max={Math.min(match.outstanding,offer.available-sum+quantity(match))} value={quantity(match)} onChange={value=>setPlan(current=>({...current,[match.itemId]:value}))}/></div></div>)}
+    {!matches.length&&<p>No compatible requests with outstanding quantities.</p>}
+  </section><section className="panel stack"><h2>{sum} of {offer.available} allocated</h2><Progress done={sum} total={Math.max(offer.available,1)}/>
+    <label>Delivery time<input type="datetime-local" value={time} onChange={e=>setTime(e.target.value)}/></label>
+    <p className="notice">Review these allocations and confirm locations with reporters.</p><Status error={error||action.error}/>
+    <button className="btn" disabled={!sum||sum>offer.available||action.pending} onClick={()=>void submit()}>Save delivery plan</button>
+  </section></div>;
+}
 

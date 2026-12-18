@@ -1,26 +1,76 @@
 import {useEffect,useState} from 'react';
 import {Link,NavLink,Navigate,Route,Routes,useLocation,useNavigate} from 'react-router-dom';
 import {ArrowRight,ArrowUpRight,Bell,Compass,Heart,Home,MapPin,Menu,MessageCircle,Sparkles,UserRound,X,Sun,ArrowLeft} from 'lucide-react';
-import {Art,Brand,NeedCard,initial,Store,useApp,type State} from './shared';
-import {RequestForm,Review,Discover,Detail,Offer,Donate,Track,Contribution,Commitment,Ngo,Pickup,Distribution} from './Flows';
+import {Art,Brand,Store} from './shared';
+import {RequestForm,Review,Discover,Detail,Offer,Donate,Track,Contribution,Commitment,Ngo,Pickup,Distribution,Coordination} from './Flows';
 import {Assistant,VoiceUpdate,Chats,Conversation,MyRequests,Confirm,Impact,Rewards,Certificate,Profile,Notifications,Settings} from './Community';
+
+import {cognitoEnabled,finishSignIn,localAuth,message,safeReturnPath,signIn,signInLocally,type ImpactData,type Need} from './api';
+import {LiveProvider,Status,useLive,useProfile,useRemote} from './live';
+import {LiveNeedCard} from './live-ui';
+import {CreateOpportunity,Opportunities,OpportunityDetails} from './Activities';
 
 const nav=[['Home','/home',Home],['Nearby','/nearby',Compass],['Assistant','/ai',Sparkles],['Chats','/chats',MessageCircle],['Profile','/profile',UserRound]] as const;
 const actions=[['Request help','For yourself or family','blanket','/request'],['Report a need','For someone nearby','report','/report'],['Offer help','Give winter essentials','offer','/offer'],['Volunteer','Help out in person','volunteer','/volunteer']];
-function Header(){const {pathname}=useLocation();const [menu,setMenu]=useState(false);useEffect(()=>setMenu(false),[pathname]);return <><header><div className="bar"><Brand/><nav className="topnav"><NavLink to="/nearby">Nearby requests</NavLink><NavLink to="/impact">Community impact</NavLink><NavLink to="/ngo">NGO portal</NavLink></nav><div className="bar-tools"><Link className="city" to="/settings"><MapPin size={15}/> Jaipur, India</Link><Link aria-label="Notifications" className="circle" to="/notifications"><Bell size={18}/></Link><Link className="avatar" to="/profile" aria-label="Profile"><Art name="profile"/></Link><button className="hamb" aria-label="Toggle navigation" aria-expanded={menu} onClick={()=>setMenu(!menu)}>{menu?<X/>:<Menu/>}</button></div></div></header>{menu&&<nav className="dropdown">{[['Nearby requests','/nearby'],['Community impact','/impact'],['NGO portal','/ngo'],['Settings','/settings']].map(([l,p])=><Link key={p} to={p}>{l}<ArrowUpRight size={16}/></Link>)}</nav>}</>}
-function Dashboard({intro=false}:{intro?:boolean}){const {s}=useApp();return <><section className="hero"><div className="hero-copy"><span className="kicker"><i/> COMMUNITY WINTER DRIVE <span>/</span> JAIPUR</span><h1>Share warmth<span className="dot">.</span><br/><em>Spread kindness.</em></h1><p>Find help or lend a hand to people and animals in your neighbourhood this winter.</p><div className="hero-links"><Link className="btn" to={intro?'/signin':'/offer'}>{intro?'Get started':'Offer help'}<ArrowRight size={18}/></Link><Link className="inline" to="/nearby">Explore nearby <ArrowUpRight size={15}/></Link></div></div><figure className="hero-scene"><div className="scene-sun"/><Art name="scene" alt="Neighbours sharing blankets in front of Jaipur’s Hawa Mahal"/><figcaption><span><MapPin size={13}/> JAIPUR, INDIA</span><Heart size={15}/></figcaption></figure></section><section className="ways"><div className="section-title"><h2>Ways to help</h2><Sun size={22}/></div><div className="actions">{actions.map(([title,sub,img,path])=><Link key={title} to={path}><Art name={img}/><span><b>{title}</b><small>{sub}</small></span><ArrowUpRight size={16}/></Link>)}</div></section><section><div className="section-title"><div><span className="kicker"><i/> IN YOUR AREA</span><h2>Nearby requests</h2></div><Link className="inline" to="/nearby">View all <ArrowRight size={16}/></Link></div><div className="near-grid">{s.needs.slice(0,2).map(n=><NeedCard key={n.id} n={n}/>)}<aside className="impact-card"><Sun size={32}/><span className="kicker">COMMUNITY IMPACT</span><strong>1,240</strong><p>people helped this winter</p><Link to="/impact">See community impact <ArrowUpRight size={15}/></Link></aside></div></section></>}
-function Signin(){const go=useNavigate();const [phone,setPhone]=useState('');const [msg,setMsg]=useState('');const [code,setCode]=useState('+91');return <div className="login"><section><Link className="back" to="/"><ArrowLeft size={16}/> Back</Link><Art name="heart"/><h1>Welcome</h1><p>Sign in or create an account</p><form onSubmit={e=>{e.preventDefault();setMsg('SMS sign-in is not connected. Explore as a guest below.')}}><label>Mobile number<div className="phone"><select aria-label="Country calling code" value={code} onChange={e=>setCode(e.target.value)}><option>+91</option><option>+1</option><option>+44</option></select><input required type="tel" pattern={code==='+91'?'[6-9][0-9]{9}':'[0-9]{7,12}'} placeholder="Enter your number" value={phone} onChange={e=>setPhone(e.target.value)}/></div></label><button className="btn">Continue <ArrowRight size={16}/></button></form><div className="or">or</div><button className="btn secondary" onClick={()=>setMsg('Google sign-in is not connected. Explore as a guest below.')}><b className="google">G</b>Continue with Google</button>{msg&&<p role="status" className="notice">{msg}</p>}<button className="inline" onClick={()=>go('/home')}>Explore as guest <ArrowUpRight size={16}/></button></section><Art name="winter" alt="WarmConnect community illustration"/></div>}
+function Header(){const {pathname}=useLocation();const {data:profile}=useProfile();const [menu,setMenu]=useState(false);useEffect(()=>setMenu(false),[pathname]);return <><header><div className="bar"><Brand/><nav className="topnav"><NavLink to="/nearby">Nearby requests</NavLink><NavLink to="/impact">Community impact</NavLink><NavLink to="/ngo">NGO portal</NavLink></nav><div className="bar-tools"><Link className="city" to="/settings"><MapPin size={15}/> {profile?.city || 'Choose location'}</Link><Link aria-label="Notifications" className="circle" to="/notifications"><Bell size={18}/></Link><Link className="avatar" to="/profile" aria-label="Profile"><Art name="profile"/></Link><button className="hamb" aria-label="Toggle navigation" aria-expanded={menu} onClick={()=>setMenu(!menu)}>{menu?<X/>:<Menu/>}</button></div></div></header>{menu&&<nav className="dropdown">{[['Nearby requests','/nearby'],['Community impact','/impact'],['NGO portal','/ngo'],['Settings','/settings']].map(([l,p])=><Link key={p} to={p}>{l}<ArrowUpRight size={16}/></Link>)}</nav>}</>}
+function Dashboard({intro=false}:{intro?:boolean}){const nearby=useRemote<Need[]>('/requests/nearby');const impact=useRemote<ImpactData>('/impact');return <><section className="hero"><div className="hero-copy"><span className="kicker"><i/> COMMUNITY WINTER DRIVE <span>/</span> JAIPUR</span><h1>Share warmth<span className="dot">.</span><br/><em>Spread kindness.</em></h1><p>Find help or lend a hand to people and animals in your neighbourhood this winter.</p><div className="hero-links"><Link className="btn" to={intro?'/signin':'/offer'}>{intro?'Get started':'Offer help'}<ArrowRight size={18}/></Link><Link className="inline" to="/nearby">Explore nearby <ArrowUpRight size={15}/></Link></div></div><figure className="hero-scene"><div className="scene-sun"/><Art name="scene" alt="Neighbours sharing blankets in front of Jaipur’s Hawa Mahal"/><figcaption><span><MapPin size={13}/> JAIPUR, INDIA</span><Heart size={15}/></figcaption></figure></section><section className="ways"><div className="section-title"><h2>Ways to help</h2><Sun size={22}/></div><div className="actions">{actions.map(([title,sub,img,path])=><Link key={title} to={path}><Art name={img}/><span><b>{title}</b><small>{sub}</small></span><ArrowUpRight size={16}/></Link>)}</div></section><section><div className="section-title"><div><span className="kicker"><i/> IN YOUR AREA</span><h2>Nearby requests</h2></div><Link className="inline" to="/nearby">View all <ArrowRight size={16}/></Link></div><Status {...nearby}/><div className="near-grid">{nearby.data?.slice(0,2).map(need=><LiveNeedCard key={need.id} need={need}/>)}<aside className="impact-card"><Sun size={32}/><span className="kicker">COMMUNITY IMPACT</span><strong>{impact.data?.peopleHelped.toLocaleString() ?? "?"}</strong><p>people helped this winter</p><Link to="/impact">See community impact <ArrowUpRight size={15}/></Link></aside></div></section></>}
+function Signin(){
+  const go=useNavigate();
+  const {search}=useLocation();
+  const {signedIn,syncSession}=useLive();
+  const [email,setEmail]=useState('');
+  const [error,setError]=useState('');
+  const [pending,setPending]=useState(false);
+  const next=new URLSearchParams(search).get('next');
+  const destination=safeReturnPath(next);
+  return <div className="login"><section>
+    <Link className="back" to="/"><ArrowLeft size={16}/> Back</Link><Art name="heart"/><h1>Welcome</h1><p>Sign in or create an account</p>
+    {signedIn?<Link className="btn" to={destination}>Continue <ArrowRight size={16}/></Link>:
+      <form onSubmit={async e=>{e.preventDefault();setPending(true);setError('');try{await signIn(email,destination)}catch(failure){setError(message(failure));setPending(false)}}}>
+        <label>Email address<input required type="email" autoComplete="email" placeholder="Enter your email" value={email} onChange={e=>setEmail(e.target.value)}/></label>
+        <button className="btn" disabled={pending||!cognitoEnabled}>Continue <ArrowRight size={16}/></button>
+      </form>}
+    {!cognitoEnabled&&!signedIn&&<p className="notice">Email sign-in will be available after AWS configuration.</p>}
+    {localAuth&&<div className="stack"><p className="notice">Local test accounts</p>{(['reporter','donor','donor-two','ngo'] as const).map(role=>
+      <button key={role} className="btn secondary" onClick={()=>{signInLocally(role);syncSession();go(destination)}}>Continue as {role}</button>)}</div>}
+    <Status error={error}/>
+    <button className="inline" onClick={()=>go('/home')}>Explore as guest <ArrowUpRight size={16}/></button>
+  </section><Art name="winter" alt="WarmConnect community illustration"/></div>
+}
+
+function AuthCallback(){
+  const go=useNavigate();
+  const {syncSession}=useLive();
+  const [error,setError]=useState('');
+  useEffect(()=>{
+    let active=true;
+    finishSignIn().then(next=>{if(active){syncSession();go(next,{replace:true})}}).catch(failure=>{if(active)setError(message(failure))});
+    return ()=>{active=false};
+  },[go,syncSession]);
+  return <section className="panel stack"><h1>Signing in</h1><Status loading={!error} error={error}/>{error&&<Link className="btn" to="/signin">Try sign-in again</Link>}</section>
+}
+
 function Site(){const {pathname}=useLocation();useEffect(()=>{window.scrollTo(0,0);document.title=(document.querySelector('h1')?.textContent||'Community')+' · WarmConnect'},[pathname]);return <><Header/><main className="wrap"><Routes>
-<Route path="/" element={<Dashboard intro/>}/><Route path="/home" element={<Dashboard/>}/><Route path="/signin" element={<Signin/>}/>
+<Route path="/" element={<Dashboard intro/>}/><Route path="/home" element={<Dashboard/>}/><Route path="/signin" element={<Signin/>}/><Route path="/signin/callback" element={<AuthCallback/>}/>
 <Route path="/request" element={<RequestForm key="request"/>}/><Route path="/report" element={<RequestForm report key="report"/>}/><Route path="/review" element={<Review/>}/>
-<Route path="/nearby" element={<Discover key="list"/>}/><Route path="/map" element={<Discover map key="map"/>}/><Route path="/requests/:id" element={<Detail/>}/>
+<Route path="/nearby" element={<Discover key="list"/>}/><Route path="/map" element={<Discover map key="map"/>}/><Route path="/requests/:id" element={<Detail/>}/><Route path="/requests/:id/coordination" element={<Coordination/>}/>
 <Route path="/offer" element={<Offer/>}/><Route path="/donate" element={<Donate/>}/><Route path="/donations/track" element={<Track/>}/>
 <Route path="/volunteer" element={<Discover volunteer key="volunteer"/>}/><Route path="/pledge/:id" element={<Contribution/>}/><Route path="/commitment" element={<Commitment/>}/>
 <Route path="/ngo" element={<Ngo/>}/><Route path="/pickup" element={<Pickup/>}/><Route path="/distribution" element={<Distribution/>}/>
 <Route path="/ai" element={<Assistant/>}/><Route path="/ai/update" element={<VoiceUpdate/>}/><Route path="/chats/:who" element={<Conversation/>}/>
 <Route path="/chats" element={<Chats/>}/><Route path="/my-requests" element={<MyRequests/>}/><Route path="/confirm" element={<Confirm/>}/>
 <Route path="/impact" element={<Impact/>}/><Route path="/rewards" element={<Rewards/>}/><Route path="/certificate" element={<Certificate/>}/>
+<Route path="/opportunities" element={<Opportunities/>}/><Route path="/opportunities/new" element={<CreateOpportunity/>}/><Route path="/opportunities/:id" element={<OpportunityDetails/>}/>
 <Route path="/profile" element={<Profile/>}/><Route path="/notifications" element={<Notifications/>}/><Route path="/settings" element={<Settings/>}/>
 <Route path="*" element={<Navigate to="/" replace/>}/></Routes></main><footer><Brand/><span>Community preview · Jaipur</span><Link to="/ai"><Sparkles size={16}/> AI assistant</Link><Link to="/chats"><MessageCircle size={16}/> Chats</Link></footer><nav className="mobile-nav">{nav.map(([title,path,Icon])=><NavLink key={path} to={path}><Icon size={20}/>{title}</NavLink>)}</nav></>}
-export default function App(){const [s,set]=useState<State>(()=>{try{return JSON.parse(localStorage.getItem('warmconnect.community.v2')||'null')||initial}catch{return initial}});const [msg,notify]=useState('');useEffect(()=>{try{localStorage.setItem('warmconnect.community.v2',JSON.stringify(s))}catch{notify('Device storage is full. Changes are available for this session.')}},[s]);useEffect(()=>{if(!msg)return;const t=setTimeout(()=>notify(''),3600);return ()=>clearTimeout(t)},[msg]);return <Store.Provider value={{s,update:set,notify}}><Site/>{msg&&<div className="toast" role="status">{msg}</div>}</Store.Provider>}
-
+export default function App(){
+  const [msg,notify]=useState('');
+  useEffect(()=>{
+    if(!msg)return;
+    const timeout=setTimeout(()=>notify(''),3600);
+    return ()=>clearTimeout(timeout);
+  },[msg]);
+  return <Store.Provider value={{notify}}><LiveProvider><Site/></LiveProvider>
+    {msg&&<div className="toast" role="status">{msg}</div>}
+  </Store.Provider>;
+}

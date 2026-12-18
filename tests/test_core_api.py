@@ -1,0 +1,214 @@
+"""P0 HTTP integration tests. Run against a dedicated DynamoDB Local-backed fixture server."""
+import json
+import os
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from threading import Barrier
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+from uuid import uuid4
+
+
+API = os.environ.get('WARMCONNECT_TEST_API')
+LOC = {'area': 'Sindhi Camp', 'city': 'Jaipur', 'latitude': 26.9201,
+       'longitude': 75.8035, 'address': 'Private test pickup address'}
+
+
+def when(hours):
+    return (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat(timespec='seconds')
+
+
+def call(method, path, user='', data=None, key=None):
+    headers = {'Content-Type': 'application/json'}
+    if user:
+        headers['Authorization'] = 'Bearer local-' + user
+    if data is not None:
+        headers['Idempotency-Key'] = key or uuid4().hex
+    request = Request(API + path, method=method, headers=headers,
+                      data=json.dumps(data).encode() if data is not None else None)
+    try:
+        with urlopen(request, timeout=10) as result:
+            return result.status, json.load(result)
+    except HTTPError as result:
+        return result.code, json.load(result)
+
+
+@unittest.skipUnless(API, 'Set WARMCONNECT_TEST_API to a dedicated fixture server URL.')
+class CoreAPI(unittest.TestCase):
+    def test_p1_grouping_impact_and_volunteer_interest(self):
+        city = 'Grouping test ' + uuid4().hex[:10]
+        request_body = {'beneficiary': 'Someone else', 'description': 'Local group test',
+                        'location': {**LOC, 'city': city}, 'requiredBy': when(48), 'availability': 'Evenings',
+                        'beneficiaryCount': 2, 'items': [{'category': 'Blankets', 'name': 'Blanket', 'quantity': 2}]}
+        code, first = call('POST', '/requests', 'reporter', request_body)
+        self.assertEqual(code, 201, first)
+        second_request = {**request_body, 'description': 'Another local group test',
+                          'location': {**request_body['location'], 'latitude': 26.924}}
+        code, second = call('POST', '/requests', 'reporter', second_request)
+        self.assertEqual(code, 201, second)
+        query = '?' + urlencode({'city': city})
+        status, _ = call('GET', '/groups' + query, 'donor')
+        self.assertEqual(status, 403)
+        status, groups = call('GET', '/groups' + query, 'ngo')
+        self.assertEqual(status, 200, groups)
+        self.assertEqual(len(groups), 1)
+        self.assertCountEqual(groups[0]['requestIds'], [first['id'], second['id']])
+        self.assertEqual(groups[0]['outstanding'], 4)
+
+        activity = {'title': 'Local collection', 'description': 'Collect winter supplies',
+                    'category': 'Blanket distribution', 'location': request_body['location'],
+                    'startsAt': when(5), 'endsAt': when(7), 'volunteersRequired': 3,
+                    'contact': 'office@example.invalid'}
+        self.assertEqual(call('POST', '/opportunities', 'donor', activity)[0], 403)
+        status, posted = call('POST', '/opportunities', 'ngo', activity)
+        self.assertEqual(status, 201, posted)
+        self.assertEqual(call('GET', '/opportunities' + query)[1][0]['id'], posted['id'])
+        path = '/opportunities/' + posted['id'] + '/interest'
+        for _ in range(2):
+            status, result = call('POST', path, 'donor', {'interested': True})
+            self.assertEqual((status, result['interestedCount']), (200, 1))
+            self.assertTrue(result['interested'])
+        status, result = call('GET', '/profile/opportunities/' + posted['id'], 'donor')
+        self.assertEqual(status, 200)
+        self.assertTrue(result['interested'])
+        status, result = call('GET', '/impact' + query + '&period=week')
+        self.assertEqual(status, 200)
+        self.assertEqual((result['requestsSubmitted'], result['resourcesDistributed'], result['outstanding']), (2, 0, 4))
+
+    def test_organisation_dropoff_and_private_conversation(self):
+        _, request = self.create_need()
+        item = request['items'][0]
+        offer = {'items': [{'category': 'Blankets', 'name': 'Blanket', 'quantity': 3, 'condition': 'New'}],
+                 'location': LOC, 'availableFrom': when(-1), 'availableUntil': when(12),
+                 'delivery': 'drop_off'}
+        self.assertEqual(call('POST', '/offers', 'donor', offer)[0], 400)
+        offer['organisationId'] = 'local-organisation'
+        status, offers = call('POST', '/offers', 'donor', offer)
+        self.assertEqual(status, 201, offers)
+        offer_id = offers['offers'][0]['id']
+        for state in ('scheduled', 'collected'):
+            status, updated = call('PATCH', '/offers/' + offer_id, 'ngo', {'status': state})
+            self.assertEqual((status, updated['status']), (200, state))
+        status, result = call('POST', '/allocations', 'ngo', {'offerId': offer_id, 'itemId': item['id'],
+                                                              'quantity': 2, 'deliveryTime': when(24)})
+        self.assertEqual(status, 201, result)
+        path = '/conversations/' + result['allocations'][0]['id']
+        self.assertEqual(call('GET', path, 'donor-two')[0], 404)
+        self.assertEqual(call('POST', path, 'donor', {'text': 'I dropped off two blankets.'})[0], 200)
+        status, thread = call('GET', path, 'reporter')
+        self.assertEqual(status, 200)
+        self.assertEqual(thread['messages'][0]['text'], 'I dropped off two blankets.')
+        self.assertFalse(thread['messages'][0]['mine'])
+
+    def create_need(self, quantity=5, area=None):
+        data = {'beneficiary': 'Someone else', 'description': f'Test need {uuid4().hex} at {LOC["address"]}',
+                'location': {**LOC, 'area': area or LOC['area']}, 'requiredBy': when(48), 'availability': 'Evenings',
+                'contact': 'reporter@example.invalid', 'urgent': True,
+                'items': [{'category': 'Blankets', 'name': 'Blanket', 'quantity': quantity}]}
+        status, request = call('POST', '/requests', 'reporter', data)
+        self.assertEqual(status, 201, request)
+        return data, request
+
+    def totals(self, request_id, available, reserved, delivered, received=0):
+        status, current = call('GET', '/requests/' + request_id)
+        self.assertEqual(status, 200, current)
+        item = current['items'][0]
+        self.assertEqual((item['outstanding'], item['reserved'], item['delivered'], item['received']),
+                         (available, reserved, delivered, received))
+        self.assertEqual(item['total'], available + reserved + delivered)
+
+    def test_racing_pledges_and_partial_confirmation(self):
+        _, request = self.create_need()
+        identifier = request['items'][0]['id']
+        barrier = Barrier(2)
+
+        def reserve(user):
+            barrier.wait(timeout=5)
+            return user, call('POST', '/allocations', user, {'itemId': identifier, 'quantity': 4, 'deliveryTime': when(12)})
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            attempts = dict(executor.map(reserve, ('donor', 'donor-two')))
+        winner = next((user for user, (status, _) in attempts.items() if status == 201), None)
+        self.assertIsNotNone(winner, attempts)
+        loser = 'donor-two' if winner == 'donor' else 'donor'
+        self.assertEqual(attempts[loser][0], 409, attempts)
+        self.assertEqual(attempts[loser][1]['outstanding'], 1)
+        allocation = attempts[winner][1]['allocations'][0]
+        path = '/allocations/' + allocation['id']
+        self.totals(request['id'], 1, 4, 0)
+        self.assertEqual(call('PATCH', path, loser, {'action': 'submit', 'quantity': 2})[0], 404)
+        self.assertEqual(call('PATCH', path, winner, {'action': 'submit', 'quantity': 2})[0], 200)
+        self.totals(request['id'], 1, 4, 0)
+        self.assertEqual(call('PATCH', path, winner, {'action': 'confirm', 'quantity': 2})[0], 409)
+        key = uuid4().hex
+        self.assertEqual(call('PATCH', path, 'reporter', {'action': 'confirm', 'quantity': 2}, key)[0], 200)
+        self.assertEqual(call('PATCH', path, 'reporter', {'action': 'confirm', 'quantity': 2}, key)[0], 200)
+        self.assertEqual(call('PATCH', path, 'reporter', {'action': 'confirm', 'quantity': 1}, key)[0], 409)
+        self.totals(request['id'], 1, 2, 2)
+        self.assertEqual(call('PATCH', path, winner, {'action': 'cancel'})[0], 200)
+        self.totals(request['id'], 3, 0, 2)
+
+    def test_duplicate_requests_idempotency_and_privacy(self):
+        data, request = self.create_need()
+        self.assertNotIn(LOC['address'], request['description'])
+        self.assertNotIn('address', request['location'])
+        self.assertNotIn('contact', request)
+        status, duplicate = call('POST', '/requests', 'reporter', data)
+        self.assertEqual(status, 409, duplicate)
+        self.assertEqual(duplicate['requestId'], request['id'])
+        coordination = '/requests/' + request['id'] + '/coordination'
+        self.assertEqual(call('GET', coordination)[0], 401)
+        self.assertEqual(call('GET', coordination, 'donor')[0], 403)
+        self.assertEqual(call('GET', coordination, 'reporter')[1]['location']['address'], LOC['address'])
+        self.assertEqual(call('GET', '/profile/requests', 'donor')[1], [])
+        data['description'] += f' Extra {uuid4().hex}'
+        key = uuid4().hex
+        first = call('POST', '/requests', 'reporter', data, key)
+        repeated = call('POST', '/requests', 'reporter', data, key)
+        self.assertEqual((first[0], first[1]['id']), (repeated[0], repeated[1]['id']))
+        query = urlencode({'latitude': LOC['latitude'], 'longitude': LOC['longitude'], 'radius': 5, 'category': 'Blankets'})
+        self.assertIn(first[1]['id'], [row['id'] for row in call('GET', '/requests/nearby?' + query)[1]])
+        self.assertEqual(call('POST', '/ai/extract', 'reporter', {'mode': 'request', 'text': 'Two blankets'})[0], 503)
+
+    def test_matching_and_ngo_pickup(self):
+        _, request = self.create_need(quantity=3)
+        data = {'location': LOC, 'availableFrom': when(-1), 'availableUntil': when(24), 'delivery': 'pickup',
+                'items': [{'category': 'Blankets', 'name': 'Blanket', 'condition': 'New', 'quantity': 3}]}
+        status, offered = call('POST', '/offers', 'donor', data)
+        self.assertEqual(status, 201, offered)
+        offer_id = offered['offers'][0]['id']
+        path = '/offers/' + offer_id
+        status, matches = call('GET', path + '/matches', 'donor')
+        self.assertEqual(status, 200, matches)
+        self.assertIn(request['id'], [item['requestId'] for item in matches])
+        self.assertEqual(call('PATCH', path, 'donor', {'status': 'scheduled'})[0], 403)
+        self.assertEqual(call('PATCH', path, 'ngo', {'status': 'scheduled'})[0], 200)
+        self.assertEqual(call('PATCH', path, 'ngo', {'status': 'collected'})[0], 200)
+        self.assertEqual(call('POST', '/requests/' + request['id'] + '/adopt', 'ngo', {})[0], 200)
+        result, pledge = call('POST', '/allocations', 'ngo', {'offerId': offer_id, 'deliveryTime': when(2),
+                              'allocations': [{'itemId': request['items'][0]['id'], 'quantity': 3}]})
+        self.assertEqual(result, 201, pledge)
+        allocation = '/allocations/' + pledge['allocations'][0]['id']
+        self.totals(request['id'], 0, 3, 0, 3)
+        self.assertEqual(call('PATCH', allocation, 'ngo', {'action': 'submit', 'quantity': 3})[0], 200)
+        self.assertEqual(call('PATCH', allocation, 'ngo', {'action': 'confirm'})[0], 409)
+        self.assertEqual(call('PATCH', allocation, 'reporter', {'action': 'confirm'})[0], 200)
+        self.totals(request['id'], 0, 0, 3)
+        self.assertEqual(call('GET', path, 'donor')[1]['status'], 'delivered')
+
+    def test_batch_allocation_rolls_back_when_second_request_cannot_be_reserved(self):
+        _, first = self.create_need(quantity=3)
+        _, second = self.create_need(quantity=1)
+        offer = {'location': LOC, 'availableFrom': when(-1), 'availableUntil': when(24), 'delivery': 'personal',
+                 'items': [{'category': 'Blankets', 'name': 'Blanket', 'condition': 'New', 'quantity': 5}]}
+        status, created = call('POST', '/offers', 'donor', offer)
+        self.assertEqual(status, 201, created)
+        offer_id = created['offers'][0]['id']
+        lines = [{'itemId': row['items'][0]['id'], 'quantity': 2} for row in (first, second)]
+        data = {'offerId': offer_id, 'deliveryTime': when(2), 'allocations': lines}
+        self.assertEqual(call('POST', '/allocations', 'donor', data)[0], 409)
+        self.totals(first['id'], 3, 0, 0)
+        self.totals(second['id'], 1, 0, 0)
+        self.assertEqual(call('GET', '/offers/' + offer_id, 'donor')[1]['available'], 5)

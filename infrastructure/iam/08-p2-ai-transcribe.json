@@ -1,0 +1,50 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadMediaBucketLocation",
+      "Effect": "Allow",
+      "Action": "s3:GetBucketLocation",
+      "Resource": "arn:aws:s3:::warmconnect-dev-media-ACCOUNT_ID"
+    },
+    {
+      "Sid": "ReadVoiceInputsAndTranscripts",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": [
+        "arn:aws:s3:::warmconnect-dev-media-ACCOUNT_ID/audio/*",
+        "arn:aws:s3:::warmconnect-dev-media-ACCOUNT_ID/transcripts/*"
+      ]
+    },
+    {
+      "Sid": "WriteVoiceInputsAndTranscripts",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": [
+        "arn:aws:s3:::warmconnect-dev-media-ACCOUNT_ID/audio/*",
+        "arn:aws:s3:::warmconnect-dev-media-ACCOUNT_ID/transcripts/*"
+      ]
+    },
+    {
+      "Sid": "ReadWarmConnectJobs",
+      "Effect": "Allow",
+      "Action": "transcribe:GetTranscriptionJob",
+      "Resource": "arn:aws:transcribe:ap-south-1:ACCOUNT_ID:transcription-job/warmconnect-dev-*"
+    },
+    {
+      "Sid": "StartJobsWithPrivateOutput",
+      "Effect": "Allow",
+      "Action": "transcribe:StartTranscriptionJob",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "ap-south-1",
+          "transcribe:OutputBucketName": "warmconnect-dev-media-ACCOUNT_ID"
+        },
+        "StringLike": {
+          "transcribe:OutputKey": "transcripts/*"
+        }
+      }
+    }
+  ]
+}

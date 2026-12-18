@@ -1,0 +1,55 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CreateTaggedAmplifyApp",
+      "Effect": "Allow",
+      "Action": "amplify:CreateApp",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "ap-south-1",
+          "aws:RequestTag/Project": "WarmConnect"
+        }
+      }
+    },
+    {
+      "Sid": "ListAmplifyApps",
+      "Effect": "Allow",
+      "Action": "amplify:ListApps",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "ap-south-1"
+        }
+      }
+    },
+    {
+      "Sid": "TagAmplifyAppAtCreation",
+      "Effect": "Allow",
+      "Action": "amplify:TagResource",
+      "Resource": "arn:aws:amplify:ap-south-1:ACCOUNT_ID:apps/*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "ap-south-1",
+          "aws:RequestTag/Project": "WarmConnect"
+        }
+      }
+    },
+    {
+      "Sid": "ConfigureNewTaggedApp",
+      "Effect": "Allow",
+      "Action": [
+        "amplify:GetApp",
+        "amplify:UpdateApp",
+        "amplify:ListBranches"
+      ],
+      "Resource": "arn:aws:amplify:ap-south-1:ACCOUNT_ID:apps/*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/Project": "WarmConnect"
+        }
+      }
+    }
+  ]
+}

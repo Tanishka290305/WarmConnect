@@ -1,25 +1,330 @@
-import {useState,type FormEvent} from 'react';
-import {Link,useNavigate,useParams} from 'react-router-dom';
-import {Heart,MapPin,Mic,Send,Trophy,Users,PawPrint,Package,Soup,Download,Share2,MessageCircle} from 'lucide-react';
-import {Art,Heading,CTA,Choices,Count,Progress,Row,NeedCard,useApp} from './shared';
+import {useState,useEffect,type FormEvent} from 'react';
+import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
+import {Heart,MapPin,Send,Trophy,Users,PawPrint,Package,Soup,Download,Share2,MessageCircle} from 'lucide-react';
+import {Art,Heading,CTA,Choices,Count,Progress,Row,useApp} from './shared';
 
-const people=[['Riya','By the main bus stand entrance.','riya'],['Umeed Foundation','We can pick up the jackets today.','org'],['Aman','Thank you for the blankets!','aman'],['Paws Jaipur','The dogs have bedding now.','dogs'],['Neha','See you at the shelter.','profile']];
+import {api,formatTime,signOut,type Allocation,type AssistantReply,type ImpactData,type Need,type Preferences,type Profile as ProfileData} from './api';
+import {Status,useAction,useLive,useProfile,useRemote} from './live';
+import {LiveNeedCard,requestTitle} from './live-ui';
+import VoiceInput from './VoiceInput';
+import {certificatePdf,createCertificate} from './certificate';
+
 function Composer({send,label}:{send:(v:string)=>void,label:string}){const [msg,set]=useState('');function submit(e:FormEvent){e.preventDefault();if(msg.trim()){send(msg.trim());set('')}}return <form className="composer" onSubmit={submit}><input aria-label={label} placeholder={label} value={msg} onChange={e=>set(e.target.value)}/><button className="circle" aria-label="Send message" disabled={!msg.trim()}><Send size={18}/></button></form>}
-export function Assistant(){const {s}=useApp();const [q,set]=useState('Who needs help near me?');const term=q.toLowerCase();const list=s.needs.filter(n=>/dog|animal|bedding/.test(term)?n.category==='Animal bedding':/blanket/.test(term)?n.category==='Blankets':/urgent/.test(term)?n.urgent:true);return <><Heading title="WarmConnect AI" sub="Explore the sample requests in Jaipur."/><div className="split"><div className="art-intro"><Art name="chat"/><h2>How can I help?</h2><CTA secondary to="/ai/update">Do it with AI</CTA></div><section className="panel stack"><small className="category">Local assistant preview</small><div className="bubble out">{q}</div><div className="bubble">{list.length} matching requests in the community preview.</div>{list.map(n=><Row key={n.id} to={'/requests/'+n.id} title={n.title} detail={n.area+' · '+n.distance+' km'}/>)}<Composer label="Ask about blankets, animals or urgent requests" send={set}/></section></div></>}
-type Recognition={lang:string,start:()=>void,onresult:((e:{results:ArrayLike<ArrayLike<{transcript:string}>>})=>void)|null,onerror:(()=>void)|null};
-export function VoiceUpdate(){const {s,update,notify}=useApp();const go=useNavigate();const [phrase,set]=useState('I delivered two blankets at Sindhi Camp.');const n=s.needs.find(n=>n.id===s.pledge.id)!;const max=Math.min(s.pledge.qty,n.total-n.done);const [qty,setQty]=useState(Math.min(2,max));function parse(v:string){set(v);const words=['zero','one','two','three','four','five'];const hit=v.toLowerCase().match(/\b(\d+|one|two|three|four|five)\b/);if(hit)setQty(Math.min(max,Math.max(1,Number(hit[0])||words.indexOf(hit[0]))))}
-function listen(){const win=window as unknown as {SpeechRecognition?:new()=>Recognition,webkitSpeechRecognition?:new()=>Recognition};const C=win.SpeechRecognition||win.webkitSpeechRecognition;if(!C){notify('Voice input is unavailable in this browser. Type your update below.');return}const r=new C();r.lang='en-IN';r.onresult=e=>parse(e.results[0][0].transcript);r.onerror=()=>notify('Voice input was unavailable. Type your update below.');r.start()}
-return <><Heading title="Do it with AI" back="/ai"/><div className="split"><div className="art-intro"><Art name="mic"/><button className="btn secondary" onClick={listen}><Mic size={18}/> Dictate update</button></div><div className="panel stack"><label>Delivery update<textarea value={phrase} onChange={e=>parse(e.target.value)}/></label><h2>Review update</h2><div className="fact">Request<b>{n.area}</b></div><div className="line">Delivered now<Count max={max} value={qty} onChange={setQty}/></div><p>{n.total-n.done-qty} still needed after confirmation.</p><button className="btn" disabled={!phrase.trim()||!qty} onClick={()=>{update(p=>({...p,pending:{id:n.id,qty}}));go('/my-requests')}}>Send update <Send size={16}/></button></div></div></>}
-export function Chats(){const {s}=useApp();const [search,set]=useState('');const [tab,st]=useState('All');const list=people.filter(([who])=>who.toLowerCase().includes(search.toLowerCase())&&(tab==='All'||!s.readChats.includes(who)&&people.slice(0,2).some(p=>p[0]===who)));return <><Heading title="Chats"/><div className="panel narrow stack"><input aria-label="Search messages" placeholder="Search messages" value={search} onChange={e=>set(e.target.value)}/><Choices items={['All','Unread']} value={tab} set={st}/>{list.map(([who,last,img])=><Link to={'/chats/'+who} key={who} className="person"><Art name={img}/><span><b>{who}</b><small>{s.threads[who]?.at(-1)||last}</small></span><MessageCircle size={18}/></Link>)}{!list.length&&<p>No conversations match.</p>}</div></>}
-export function Conversation(){const {s,update}=useApp();const {who='Riya'}=useParams();const person=people.find(p=>p[0]===who);useMarkRead(who);return <><Heading title={who} sub="Community preview conversation" back="/chats"/><div className="panel narrow stack"><Row to={who==='Umeed Foundation'?'/donations/track':'/requests/blankets'} title={who==='Umeed Foundation'?'Winter jacket pickup':'Blankets for 4 people'}/><small className="center">Today</small>{who==='Riya'&&<><div className="bubble out">Hi Riya, are blankets still needed?</div><div className="bubble">Yes, we still need three.</div><div className="bubble out">I can bring two at 6 pm. Where should we meet?</div></>}<div className="bubble">{person?.[1]||'Let’s confirm the pickup details.'}</div>{(s.threads[who]||[]).map((m,i)=><div className="bubble out" key={i}>{m}</div>)}<Composer label="Message" send={v=>update(p=>({...p,threads:{...p.threads,[who]:[...(p.threads[who]||[]),v]}}))}/></div></>}
-import {useEffect} from 'react';
-function useMarkRead(who:string){const {update}=useApp();useEffect(()=>{update(p=>p.readChats.includes(who)?p:{...p,readChats:[...p.readChats,who]})},[who,update])}
-export function MyRequests(){const {s}=useApp();const [tab,set]=useState('Active');const list=s.needs.filter(n=>(n.done===n.total)===(tab==='Closed'));return <><Heading title="My requests" back="/profile"/><div className="toolbar"><Choices items={['Active','Closed']} value={tab} set={set}/></div>{s.pending.qty>0&&tab==='Active'&&<Row title={s.pending.qty+' awaiting confirmation'} detail="Review delivery →" to="/confirm"/>}<div className="cards">{list.map(n=><NeedCard n={n} key={n.id}/>)}{!list.length&&<p>No {tab.toLowerCase()} requests.</p>}</div></>}
-export function Confirm(){const {s,update,notify}=useApp();const go=useNavigate();const n=s.needs.find(x=>x.id===s.pending.id)!;const qty=Math.min(s.pending.qty,n.total-n.done);return <><Heading title="Confirm delivery" back="/my-requests"/><div className="split"><div className="art-intro"><Art name="confirm"/><h2>{qty?'Did you receive '+qty+' '+n.category.toLowerCase()+'?':'Delivery reviewed'}</h2></div><div className="panel stack"><h3>{s.profile}</h3><p className="meta"><MapPin size={16}/>{n.area} · {s.pledge.time}</p><h2>After confirmation</h2><Progress done={n.done+qty} total={n.total}/><p>{n.done+qty} of {n.total} delivered · {n.total-n.done-qty} still needed</p><button className="btn" disabled={!qty} onClick={()=>{update(p=>({...p,needs:p.needs.map(x=>x.id===n.id?{...x,done:Math.min(x.total,x.done+qty)}:x),pending:{...p.pending,qty:0}}));notify('Delivery confirmed');go('/my-requests')}}>Confirm {qty} {n.category.toLowerCase()}</button><CTA secondary to="/chats/Anushka">Report a problem or message Anushka</CTA></div></div></>}
-export function Impact(){const [period,set]=useState('This winter');const week=period==='This week';return <><Heading title="Community impact"/><div className="toolbar"><span className="pill"><MapPin size={14}/> Jaipur</span><Choices items={['This winter','This week']} value={period} set={set}/></div><div className="split"><div className="feature-image"><Art name="scene"/></div><div className="metrics">{[[Users,week?'138':'1,240','People helped'],[PawPrint,week?'12':'86','Animals helped'],[Package,week?'86':'920','Blankets given'],[Soup,week?'54':'640','Meals shared']].map(([Icon,v,label])=>{const I=Icon as typeof Users;return <div key={String(label)}><I/><strong>{String(v)}</strong><small>{String(label)}</small></div>})}</div></div><section className="panel chart-panel"><h2>Requests fulfilled</h2><div className="chart">{(week?[14,19,24,32]:[100,200,280,360]).map((v,i)=><div key={i}><b>{v}</b><i style={{height:(week?v*3:v/3)+'px'}}/><small>{week?'Day ':'W'}{i+1}</small></div>)}</div></section></>}
-export function Rewards(){return <><Heading title="My rewards" back="/profile"/><div className="split"><div className="reward"><Art name="trophy"/><h2>320 Warmth Points</h2></div><div className="panel stack"><h2>My badges</h2><Art name="badge" alt="First Spark, Paw Protector and Helping Hands"/><h3>Next badge · Blanket Hero</h3><Progress done={6} total={10}/><p>6 of 10 blankets</p><Row to="/certificate" title="Winter service certificate" detail="December 2026"/></div></div></>}
-export function Certificate(){const {notify}=useApp();return <><Heading title="Certificate" back="/rewards"/><div className="split"><Art name="certificate" className="cert" alt="Certificate of Appreciation presented to Anushka Jain for helping neighbours in Jaipur, December 2026"/><div className="panel stack"><Trophy/><h2>Winter service</h2><p>Community preview certificate · December 2026</p><a className="btn" download href="/assets/winter-service.pdf"><Download size={17}/> Download PDF</a><button className="btn secondary" onClick={async()=>{try{if(navigator.share)await navigator.share({title:'WarmConnect certificate',url:location.href});else{await navigator.clipboard.writeText(location.href);notify('Certificate link copied')}}catch{notify('Sharing was cancelled or unavailable.')}}}><Share2 size={17}/>Share certificate</button></div></div></>}
-export function Profile(){const {s,update}=useApp();const [edit,se]=useState(false);const [name,sn]=useState(s.profile);const [saved,ss]=useState(false);return <><Heading title="Profile"/><div className="split"><div className="panel stack"><div className="person"><Art name="profile"/><div><h2>{s.profile}</h2><p>Jaipur, India</p></div></div>{edit?<form className="stack" onSubmit={e=>{e.preventDefault();if(name.trim()){update(p=>({...p,profile:name.trim()}));se(false)}}}><label>Name<input value={name} onChange={e=>sn(e.target.value)} required/></label><button className="btn">Save profile</button></form>:<button className="inline" onClick={()=>se(true)}>Edit profile</button>}<Link className="points" to="/rewards"><Heart/> <b>320 Warmth Points</b> ↗</Link><Row to="/settings" title="Settings"/><Row to="/notifications" title="Notifications"/></div><div className="panel stack">{[['My requests','/my-requests'],['My donations','/donations/track'],['My commitments','/commitment'],['Community impact','/impact'],['NGO dashboard','/ngo']].map(([t,p])=><Row key={p} to={p} title={t}/>)}<button className="inline" onClick={()=>ss(!saved)}>Saved requests ({s.saved.length})</button>{saved&&(s.saved.length?s.needs.filter(n=>s.saved.includes(n.id)).map(n=><Row key={n.id} to={'/requests/'+n.id} title={n.title}/>):<p>You haven’t saved a request yet.</p>)}</div></div></>}
-export function Notifications(){const {s,update}=useApp();return <><Heading title="Notifications" back="/profile"/><section className="panel narrow stack"><div className="line"><h2>Today</h2><button className="inline" onClick={()=>update(p=>({...p,read:true}))}>{s.read?'All read':'Mark all read'}</button></div>{[['pickup','Pickup accepted','Umeed Foundation will collect your jackets.','/donations/track'],['riya','Riya sent a message','By the main bus stand entrance.','/chats/Riya'],['dogs','Urgent request nearby','Two dogs need bedding in Bani Park.','/requests/dogs'],['trophy','New badge earned','You unlocked First Spark.','/rewards']].map(([img,t,d,path])=><Link to={path} className="person" key={t}><Art name={img}/><span><b>{t}</b><small>{d}</small></span>{!s.read&&<i className="unread"/>}</Link>)}</section></>}
-export function Settings(){const {s,update}=useApp();const [section,set]=useState('');const prefs=s.prefs;return <><Heading title="Settings" back="/profile"/><div className="split"><div className="panel stack"><h2>Preferences</h2>{([['language','Language',['English','Hindi']],['radius','Search radius',['1 km','2 km','5 km','10 km']],['voice','Voice input',['Hindi + English','English','Hindi']]] as const).map(([key,t,opts])=><label key={key}>{t}<select value={prefs[key]} onChange={e=>update(p=>({...p,prefs:{...p.prefs,[key]:e.target.value}}))}>{opts.map(o=><option key={o}>{o}</option>)}</select></label>)}<h3>Alerts</h3>{([['nearby','Nearby requests'],['messages','Chat messages'],['rewards','Rewards']] as const).map(([key,t])=><label className="fact" key={key}>{t}<input type="checkbox" checked={prefs[key]} onChange={()=>update(p=>({...p,prefs:{...p.prefs,[key]:!p.prefs[key]}}))}/></label>)}</div><div className="panel stack"><h2>Account</h2>{['Privacy','Blocked users','Help and support'].map(t=><button className="row" key={t} onClick={()=>set(t)}>{t} ↗</button>)}{section&&<p className="notice">{section==='Privacy'?'Your preview activity is saved in this browser. Only the area is displayed on requests.':section==='Blocked users'?'No blocked users.':'Use Nearby to find requests, Offer help to donate, or Chats to coordinate a delivery.'}</p>}<CTA secondary to="/signin">Leave guest session</CTA></div></div></>}
+export function Assistant(){
+  const [question,setQuestion]=useState('');
+  const [reply,setReply]=useState<AssistantReply>();
+  const action=useAction();
+  const link=reply&&({
+    request:['/request','Review request draft'],offer:['/donate','Review donation draft'],
+    nearby:['/nearby?category='+encodeURIComponent(reply.category),'Browse nearby needs'],
+    volunteer:['/opportunities','Find volunteer opportunities'],delivery:['/ai/update','Review delivery update'],
+    answer:undefined,
+  }[reply.intent]);
+  async function ask(value:string){
+    if(action.pending)return;
+    setQuestion(value);
+    setReply(undefined);
+    const result=await action.run<AssistantReply>('/ai/assistant','POST',{text:value},false);
+    if(result)setReply(result);
+  }
+  return <><Heading title="WarmConnect AI"/><div className="split"><div className="art-intro"><Art name="chat"/><h2>How can I help?</h2>
+    <CTA secondary to="/ai/update">Do it with AI</CTA></div><section className="panel stack">
+    {question&&<div className="bubble out">{question}</div>}<Status loading={action.pending} error={action.error}/>
+    {reply&&<div className="bubble">{reply.message}{reply.draft?.questions.map(question=><p key={question}>{question}</p>)}</div>}
+    {link&&<Link to={link[0]} state={{assistant:reply,question}} className="btn secondary">{link[1]}</Link>}
+    <Composer label="Ask about requests, donations or volunteering" send={value=>void ask(value)}/>
+  </section></div></>;
+}
 
+export function VoiceUpdate(){
+  const {signedIn}=useLive();
+  const {state}=useLocation();
+  const incoming=state?.assistant as AssistantReply|undefined;
+  const [phrase,setPhrase]=useState<string>(state?.question||'');
+  const [selected,setSelected]=useState('');
+  const [quantity,setQuantity]=useState<number|undefined>(incoming?.quantity||undefined);
+  const go=useNavigate();
+  const action=useAction();
+  const analysis=useAction();
+  const result=useRemote<Allocation[]>(signedIn?'/allocations':null);
+  const allocations=result.data?.filter(item=>item.canSubmit)||[];
+  const current=allocations.find(item=>item.id===selected)||allocations[0];
+  const maximum=current?Math.min(current.reserved,current.received||current.reserved):0;
+  const count=Math.min(quantity||1,maximum);
+  return <><Heading title="Do it with AI" back="/ai"/><div className="split"><div className="art-intro"><Art name="mic"/>
+    <h2>Prepare a delivery update</h2></div>
+    <section className="panel stack"><Status {...result}/><Status error={action.error||analysis.error}/>
+      {!signedIn&&<CTA to="/signin?next=%2Fai%2Fupdate">Sign in to review delivery</CTA>}
+      {result.data&&!current&&<p>No contribution is ready for a delivery update.</p>}
+      {current&&<><label>Contribution<select value={current.id} onChange={e=>setSelected(e.target.value)}>
+        {allocations.map(item=><option key={item.id} value={item.id}>{item.item?.name} ? {item.location?.area}</option>)}
+      </select></label><label>Delivery update<textarea maxLength={400} value={phrase} onChange={e=>setPhrase(e.target.value)}/></label>
+      <VoiceInput onText={value=>setPhrase(value.slice(0,400))}/>
+      <button className="btn secondary" disabled={analysis.pending||!phrase.trim()} onClick={async()=>{
+        const reply=await analysis.run<AssistantReply>('/ai/assistant','POST',{text:phrase},false);
+        if(reply?.intent==='delivery'&&reply.quantity)setQuantity(reply.quantity);
+        else if(reply)analysis.setError('Choose the number you delivered below.');
+      }}>Prepare with AI</button><h2>Review update</h2>
+      <div className="line">Delivered now<Count value={count} max={maximum} onChange={setQuantity}/></div>
+      <button className="btn" disabled={action.pending||!count} onClick={async()=>{
+        if(await action.run('/allocations/'+current.id,'PATCH',{action:'submit',quantity:count,note:phrase}))
+          go('/commitment?allocation='+current.id);
+      }}>Submit for confirmation <Send size={16}/></button></>}
+    </section></div></>;
+}
+type ConversationSummary={id:string;requestId:string;title:string;lastMessage?:string;unread:boolean};
+type ConversationData={id:string;requestId:string;title:string;canSend:boolean;messages:{id:string;mine:boolean;text:string}[]};
+
+export function Chats(){
+  const {signedIn}=useLive();
+  const [search,setSearch]=useState('');
+  const [tab,setTab]=useState('All');
+  const result=useRemote<ConversationSummary[]>(signedIn?'/conversations':null,8000);
+  const rows=result.data?.filter(row=>(row.title+' '+(row.lastMessage||'')).toLowerCase().includes(search.trim().toLowerCase())
+    &&(tab==='All'||row.unread));
+  return <><Heading title="Chats"/><div className="panel narrow stack">
+    {!signedIn&&<CTA to="/signin?next=%2Fchats">Sign in to see your conversations</CTA>}
+    {signedIn&&<><input aria-label="Search messages" placeholder="Search messages" value={search} onChange={e=>setSearch(e.target.value)}/>
+      <Choices items={['All','Unread']} value={tab} set={setTab}/><Status {...result}/>
+      {rows?.map(row=><Link className="person" key={row.id} to={'/chats/'+row.id}><Art name="chat"/>
+        <span><b>{row.title}</b><small>{row.lastMessage||'Coordinate this contribution'}</small></span>
+        {row.unread&&<i className="unread"/>}<MessageCircle size={18}/></Link>)}
+      {rows?.length===0&&<p>No conversations match.</p>}</>}
+  </div></>;
+}
+
+export function Conversation(){
+  const {who}=useParams();
+  const {signedIn}=useLive();
+  const path=signedIn&&who?'/conversations/'+encodeURIComponent(who):null;
+  const result=useRemote<ConversationData>(path,4000);
+  const action=useAction();
+  const row=result.data;
+  const last=row?.messages.at(-1);
+  useEffect(()=>{
+    if(path&&last&&!last.mine)void api(path+'/read',{method:'POST',body:{}}).catch(()=>{});
+  },[path,last?.id,last?.mine]);
+  return <><Heading title={row?.title||'Conversation'} back="/chats"/><div className="panel narrow stack">
+    {!signedIn&&<CTA to={'/signin?next='+encodeURIComponent('/chats/'+(who||''))}>Sign in to see this conversation</CTA>}
+    <Status {...result}/>{row&&<><Row to={'/requests/'+row.requestId} title="View request"/>
+      {row.messages.map(item=><div className={'bubble'+(item.mine?' out':'')} key={item.id}>{item.text}</div>)}
+      {row.messages.length===0&&<p>Start a conversation about this contribution.</p>}
+      <Status error={action.error}/>
+      {row.canSend&&<Composer label="Message" send={value=>void action.run(path!,'POST',{text:value})}/>}
+    </>}
+  </div></>;
+}
+export function MyRequests(){
+  const {signedIn}=useLive();
+  const [tab,set]=useState('Active');
+  const requests=useRemote<Need[]>(signedIn?'/profile/requests':null);
+  const allocations=useRemote<Allocation[]>(signedIn?'/allocations':null);
+  const list=requests.data?.filter(need=>need.fulfilled===(tab==='Closed'))||[];
+  const pending=allocations.data?.filter(item=>item.canConfirm&&item.pending>0)||[];
+  return <><Heading title="My requests" back="/profile"/>
+    {!signedIn&&<CTA to="/signin?next=%2Fmy-requests">Sign in to see your requests</CTA>}
+    {signedIn&&<div className="toolbar"><Choices items={['Active','Closed']} value={tab} set={set}/></div>}
+    <Status loading={requests.loading||allocations.loading} error={requests.error||allocations.error}/>
+    {tab==='Active'&&pending.map(item=><Row key={item.id} title={item.pending+' awaiting confirmation'} detail="Review delivery ?" to={'/confirm?allocation='+item.id}/>)}
+    <div className="cards">{list.map(need=><LiveNeedCard need={need} key={need.id}/>)}{requests.data&&!list.length&&<p>No {tab.toLowerCase()} requests.</p>}</div>
+  </>;
+}
+
+export function Confirm(){
+  const {signedIn}=useLive();
+  const [params]=useSearchParams();
+  const rows=useRemote<Allocation[]>(signedIn?'/allocations':null);
+  const action=useAction();
+  const go=useNavigate();
+  const id=params.get('allocation');
+  const row=rows.data?.find(item=>item.canConfirm&&(!id||id===item.id));
+  const n=useRemote<Need>(row?'/requests/'+row.requestId:null);
+  const item=n.data?.items.find(value=>value.id===row?.itemId);
+  const [qty,setQty]=useState<number>();
+  const pending=row?.pending||0;
+  const quantity=Math.min(qty??pending,pending);
+  return <><Heading title="Confirm delivery" back="/my-requests"/>
+    {!signedIn&&<CTA to={'/signin?next='+encodeURIComponent('/confirm'+(id?'?allocation='+id:''))}>Sign in to review delivery</CTA>}
+    <Status loading={rows.loading||n.loading} error={rows.error||n.error}/>
+    {rows.data&&!row&&<p className="notice">No delivery is awaiting your confirmation.</p>}
+    {row&&item&&<div className="split"><div className="art-intro"><Art name="confirm"/><h2>Did you receive {row.pending} {item.name.toLowerCase()}?</h2></div>
+      <div className="panel stack"><h3>{item.name}</h3><p className="meta"><MapPin size={16}/>{n.data?.location.area} ? {formatTime(row.deliveryTime)}</p>
+        <div className="line"><b>Quantity received</b><Count value={quantity} min={0} max={pending} onChange={setQty}/></div>
+        <h2>After confirmation</h2><Progress done={item.delivered+quantity} total={item.total}/>
+        <p>{item.delivered+quantity} of {item.total} delivered ? {item.outstanding} still available to pledge</p>
+        <Status error={action.error}/>
+        <button className="btn" disabled={action.pending||!quantity} onClick={async()=>{if(await action.run('/allocations/'+row.id,'PATCH',{action:'confirm',quantity}))go('/my-requests')}}>Confirm {quantity} {item.name.toLowerCase()}</button>
+        <button className="btn secondary" disabled={action.pending} onClick={async()=>{if(await action.run('/allocations/'+row.id,'PATCH',{action:'return'}))go('/my-requests')}}>Return delivery for correction</button>
+        <CTA secondary to={'/requests/'+row.requestId+'/coordination'}>View coordination details</CTA>
+      </div></div>}
+  </>;
+}
+export function Impact(){
+  const [period,set]=useState('This winter');
+  const profile=useProfile();
+  const city=profile.data?.city;
+  const params=new URLSearchParams({period:period==='This week'?'week':'winter'});
+  if(city)params.set('city',city);
+  const result=useRemote<ImpactData>('/impact?'+params);
+  const data=result.data;
+  const maximum=Math.max(1,...(data?.series||[]).map(point=>point.value));
+  const metrics=data?[
+    [Users,data.peopleHelped,'People helped'],[PawPrint,data.animalsHelped,'Animals helped'],
+    [Package,data.blanketsGiven,'Blankets given'],[Soup,data.mealsShared,'Meals shared'],
+  ] as const:[];
+  return <><Heading title="Community impact"/><div className="toolbar"><span className="pill"><MapPin size={14}/> {city||'All areas'}</span>
+    <Choices items={['This winter','This week']} value={period} set={set}/></div><Status {...result}/>
+    {data&&<><div className="split"><div className="feature-image"><Art name="scene"/></div><div className="metrics">
+      {metrics.map(([Icon,value,label])=><div key={label}><Icon/><strong>{value.toLocaleString()}</strong><small>{label}</small></div>)}
+    </div></div><section className="panel chart-panel"><h2>Requests fulfilled</h2><div className="chart">
+      {data.series.map(point=><div key={point.label}><b>{point.value}</b><i style={{height:point.value*120/maximum+'px'}}/><small>{point.label}</small></div>)}
+    </div></section><section className="panel stack">
+      <div className="fact"><b>Requests submitted</b>{data.requestsSubmitted}</div>
+      <div className="fact"><b>Requests fulfilled</b>{data.requestsFulfilled}</div>
+      <div className="fact"><b>Resources distributed</b>{data.resourcesDistributed}</div>
+      <div className="fact"><b>Outstanding items</b>{data.outstanding}</div>
+      <div className="fact"><b>Organisation activities</b>{data.organisationActivities}</div>
+      <div className="fact"><b>Completed animal cases</b>{data.animalCasesCompleted}</div>
+      <div className="fact"><b>Contributors</b>{data.contributors}</div>
+    </section></>}
+  </>;
+}
+type RewardsData={points:number;items:number;blankets:number;badges:string[];name:string;lastDelivery:string|null;certificateAvailable:boolean};
+
+export function Rewards(){
+  const {signedIn}=useLive();
+  const result=useRemote<RewardsData>(signedIn?'/profile/rewards':null);
+  const data=result.data;
+  return <><Heading title="My rewards" back="/profile"/><Status {...result}/>
+    {!signedIn&&<CTA to="/signin?next=%2Frewards">Sign in to see your rewards</CTA>}
+    {data&&<div className="split"><div className="reward"><Art name="trophy"/><h2>{data.points} Warmth Points</h2></div>
+      <div className="panel stack"><h2>My badges</h2>{data.badges.length?<ul>{data.badges.map(badge=><li key={badge}>{badge}</li>)}</ul>:<p>Confirm a delivery to earn your first badge.</p>}
+        <h3>Blanket Hero</h3><Progress done={data.blankets} total={10}/><p>{Math.min(10,data.blankets)} of 10 blankets</p>
+        {data.certificateAvailable&&<Row to="/certificate" title="Winter service certificate" detail={data.items+' confirmed items'}/>}
+      </div></div>}
+  </>;
+}
+
+export function Certificate(){
+  const {signedIn}=useLive();
+  const {notify}=useApp();
+  const result=useRemote<RewardsData>(signedIn?'/profile/rewards':null);
+  const data=result.data;
+  const [preview,setPreview]=useState('');
+  useEffect(()=>{
+    setPreview(data?.certificateAvailable&&data.name&&data.lastDelivery
+      ?createCertificate(data.name,data.items,new Date(data.lastDelivery).toLocaleDateString()):'');
+  },[data]);
+  function download(file:File){
+    const url=URL.createObjectURL(file);
+    const link=document.createElement('a');
+    link.href=url;link.download=file.name;
+    link.click();
+    window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  async function share(){
+    const file=certificatePdf(preview);
+    try{
+      if(navigator.canShare?.({files:[file]}))await navigator.share({title:'WarmConnect certificate',files:[file]});
+      else download(file);
+    }catch{notify('Sharing was cancelled or unavailable.')}
+  }
+  return <><Heading title="Certificate" back="/rewards"/><Status {...result}/>
+    {!signedIn&&<CTA to="/signin?next=%2Fcertificate">Sign in to see your certificate</CTA>}
+    {data&&!data.certificateAvailable&&<p className="notice">A service certificate is available after your first confirmed delivery.</p>}
+    {data?.certificateAvailable&&!data.name&&<CTA to="/profile">Add your name to your profile</CTA>}
+    {preview&&<div className="split"><Art name={preview} className="cert" alt="WarmConnect winter service certificate"/>
+      <div className="panel stack"><Trophy/><h2>Winter service</h2><p>{data?.items} confirmed winter assistance items</p>
+        <button className="btn" onClick={()=>download(certificatePdf(preview))}><Download size={17}/> Download PDF</button>
+        <button className="btn secondary" onClick={()=>void share()}><Share2 size={17}/>Share certificate</button>
+      </div></div>}
+  </>;
+}
+export function Profile(){
+  const {signedIn}=useLive();
+  const result=useProfile();
+  const requests=useRemote<Need[]>(signedIn?'/requests':null);
+  const profile=result.data;
+  const [showSaved,setShowSaved]=useState(false);
+  return <><Heading title="Profile"/><Status {...result}/>
+    <div className="split"><div className="panel stack">
+      <div className="person"><Art name="profile"/><div><h2>{profile?.name||'Guest'}</h2><p>{profile?.city||profile?.email||''}</p></div></div>
+      {!signedIn&&<CTA to="/signin?next=%2Fprofile">Sign in</CTA>}
+      {profile&&<ProfileEditor key={profile.id} profile={profile}/>}
+      <Link className="points" to="/rewards"><Heart/> <b>My rewards</b> ?</Link><Row to="/settings" title="Settings"/><Row to="/notifications" title="Notifications"/>
+    </div><div className="panel stack">
+      {[['My requests','/my-requests'],['My donations','/donations/track'],['My commitments','/commitment'],['Community impact','/impact'],['NGO dashboard','/ngo']].map(([title,path])=><Row key={path} to={path} title={title}/>)}
+      <button className="inline" onClick={()=>setShowSaved(value=>!value)}>Saved requests ({profile?.saved.length||0})</button>
+      {showSaved&&(!signedIn?<CTA to="/signin?next=%2Fprofile">Sign in to see saved requests</CTA>:
+        profile?.saved.length?profile.saved.map(id=><Row key={id} to={'/requests/'+id} title={requests.data?.find(need=>need.id===id)?requestTitle(requests.data.find(need=>need.id===id)!):'View saved request'}/>):
+        <p>You haven?t saved a request yet.</p>)}
+    </div></div>
+  </>;
+}
+
+function ProfileEditor({profile}:{profile:ProfileData}){
+  const [editing,setEditing]=useState(false);
+  const [name,setName]=useState(profile.name);
+  const [city,setCity]=useState(profile.city);
+  const [phone,setPhone]=useState(profile.phone);
+  const action=useAction();
+  if(!editing)return <button className="inline" onClick={()=>setEditing(true)}>Edit profile</button>;
+  return <form className="stack" onSubmit={async e=>{
+    e.preventDefault();
+    if(await action.run('/profile','PATCH',{name,city,phone}))setEditing(false);
+  }}>
+    <label>Name<input value={name} onChange={e=>setName(e.target.value)} required maxLength={100}/></label>
+    <label>City or locality<input value={city} onChange={e=>setCity(e.target.value)} maxLength={100}/></label>
+    <label>Contact number (optional)<input type="tel" value={phone} onChange={e=>setPhone(e.target.value)} maxLength={100}/></label>
+    <Status error={action.error}/><button className="btn" disabled={action.pending}>Save profile</button>
+  </form>;
+}
+export function Notifications(){
+  const {signedIn,refresh}=useLive();
+  const profile=useProfile();
+  const allocations=useRemote<Allocation[]>(signedIn?'/allocations':null,8000);
+  const conversations=useRemote<ConversationSummary[]>(signedIn&&profile.data?.preferences.messages!==false?'/conversations':null,8000);
+  const rewards=useRemote<RewardsData>(signedIn&&profile.data?.preferences.rewards?'/profile/rewards':null);
+  const [error,setError]=useState('');
+  const [read,setRead]=useState(false);
+  const unread=conversations.data?.filter(row=>row.unread)||[];
+  const deliveries=allocations.data?.filter(row=>row.canConfirm&&row.pending>0)||[];
+  async function markRead(){
+    setError('');
+    try{
+      await Promise.all(unread.map(row=>api('/conversations/'+row.id+'/read',{method:'POST',body:{}})));
+      setRead(true);
+      refresh();
+    }catch(failure){setError(failure instanceof Error?failure.message:'Could not mark messages read.')}
+  }
+  return <><Heading title="Notifications" back="/profile"/><section className="panel narrow stack">
+    {!signedIn&&<CTA to="/signin?next=%2Fnotifications">Sign in to see your notifications</CTA>}
+    {signedIn&&<><div className="line"><h2>Activity</h2>
+      <button className="inline" disabled={unread.length===0} onClick={()=>void markRead()}>{read&&!unread.length?'Messages read':'Mark messages read'}</button></div>
+      <Status loading={allocations.loading||conversations.loading} error={error||allocations.error||conversations.error}/>
+      {deliveries.map(row=><Row key={row.id} to={'/confirm?allocation='+row.id} title={row.pending+' items awaiting confirmation'} detail={row.item?.name}/>)}
+      {unread.map(row=><Row key={row.id} to={'/chats/'+row.id} title={'New message about '+row.title} detail={row.lastMessage}/>)}
+      {Boolean(rewards.data?.badges.length)&&<Row to="/rewards" title="View your earned badges"/>}
+      {!deliveries.length&&!unread.length&&!rewards.data?.badges.length&&<p>No new activity.</p>}</>}
+  </section></>;
+}
+export function Settings(){
+  const {signedIn,syncSession}=useLive();
+  const {data:profile}=useProfile();
+  const go=useNavigate();
+  const action=useAction();
+  const [section,set]=useState('');
+  const prefs:Preferences={language:'English',radius:'5 km',voice:'Hindi + English',nearby:true,messages:true,rewards:false,...profile?.preferences};
+  return <><Heading title="Settings" back="/profile"/><div className="split"><div className="panel stack">
+    <h2>Preferences</h2>
+    {([['language','Language',['English','Hindi']],['radius','Search radius',['1 km','2 km','5 km','10 km']],['voice','Voice input',['Hindi + English','English','Hindi']]] as const).map(([key,label,options])=>
+      <label key={key}>{label}<select value={prefs[key]} disabled={action.pending} onChange={e=>void action.run('/profile','PATCH',{preferences:{[key]:e.target.value}})}>{options.map(option=><option key={option}>{option}</option>)}</select></label>)}
+    <h3>Alerts</h3>{([['nearby','Nearby requests'],['messages','Chat messages'],['rewards','Rewards']] as const).map(([key,label])=>
+      <label className="fact" key={key}>{label}<input type="checkbox" checked={prefs[key]} disabled={action.pending} onChange={e=>void action.run('/profile','PATCH',{preferences:{[key]:e.target.checked}})}/></label>)}
+    <p className="notice">Your preferences apply to activity shown in the app.</p><Status error={action.error}/>
+    </div><div className="panel stack"><h2>Account</h2>
+    {['Privacy','Blocked users','Help and support'].map(label=><button className="row" key={label} onClick={()=>set(label)}>{label} ?</button>)}
+    {section&&<p className="notice">{section==='Privacy'?'Public requests show the area. Exact locations and contact details are restricted.':section==='Blocked users'?'There are no blocked accounts in this profile.':'Use Nearby to find requests or Offer Help to donate.'}</p>}
+    {signedIn?<button className="btn secondary" onClick={()=>{signOut();syncSession();go('/signin')}}>Sign out</button>:<CTA secondary to="/signin">Sign in</CTA>}
+  </div></div></>;
+}

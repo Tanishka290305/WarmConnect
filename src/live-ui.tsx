@@ -1,0 +1,129 @@
+import {useState} from 'react';
+import {Link} from 'react-router-dom';
+import {Heart, MapPin} from 'lucide-react';
+import {Art, Count, Progress} from './shared';
+import {categories, type Location, type Need, type Resource} from './api';
+import {Status, useAction, useProfile} from './live';
+import LazyMap from './LazyMap';
+
+export function requestTitle(need: Need) {
+  return need.items.map(item => item.name).join(', ') + ' needed in ' + need.location.area;
+}
+
+export function requestImage(need: Need) {
+  return need.beneficiary === 'Animal' ? 'dogs' : 'blankets';
+}
+
+export function SaveRequest({id, className}: {id: string; className?: string}) {
+  const {data: profile} = useProfile();
+  const action = useAction();
+  const saved = profile?.saved.includes(id) ?? false;
+  return <><button className={className} aria-label={saved ? 'Unsave request' : 'Save request'} aria-pressed={saved}
+    disabled={action.pending} onClick={() => void action.run('/profile', 'PATCH', {savedRequest: id, save: !saved})}>
+    <Heart size={19} fill={saved ? 'currentColor' : 'none'}/>
+  </button><Status error={action.error}/></>;
+}
+
+export function LiveNeedCard({need}: {need: Need}) {
+  const title = requestTitle(need);
+  const delivered = need.items.reduce((sum, item) => sum + item.delivered, 0);
+  const total = need.items.reduce((sum, item) => sum + item.total, 0);
+  const outstanding = need.items.reduce((sum, item) => sum + item.outstanding, 0);
+  const pledged = need.items.reduce((sum, item) => sum + item.reserved, 0);
+  const path = '/requests/' + need.id;
+  return <article className="need-card"><div className="picture"><Link to={path}><Art name={requestImage(need)} alt={title}/></Link>
+    {need.urgent && <span className="urgent">● Urgent</span>}<SaveRequest className="save" id={need.id}/>
+  </div><div className="need-copy"><small className="category">{[...new Set(need.items.map(item => item.category))].join(', ')}</small>
+    <h3><Link to={path}>{title}</Link></h3><p className="meta"><MapPin size={15}/>{need.location.area}{need.distance != null && ' · ' + need.distance + ' km'}</p>
+    <Progress done={delivered} total={total}/><div className="card-foot"><small>{delivered} of {total} delivered · {pledged} pledged · {outstanding} available</small><Link to={path}>View request ↗</Link></div></div>
+  </article>;
+}
+
+export type LocationDraft = Omit<Location, 'latitude' | 'longitude'> & {latitude: string; longitude: string};
+
+export const blankLocation: LocationDraft = {area: '', city: '', latitude: '', longitude: '', address: '', landmark: ''};
+
+export function validLocation(value: LocationDraft): Location {
+  const latitude = Number(value.latitude);
+  const longitude = Number(value.longitude);
+  if (!value.area.trim() || !value.city.trim() || !value.latitude.trim() || !value.longitude.trim()
+    || !Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+    throw new Error('Enter a city and area, then use your current location or enter valid coordinates.');
+  }
+  return {...value, latitude, longitude};
+}
+
+export function LocationFields({value, set, areaLabel = 'Area'}: {value: LocationDraft; set: (value: LocationDraft) => void; areaLabel?: string}) {
+  const [error, setError] = useState('');
+  const [locating, setLocating] = useState(false);
+  const [showMap, setShowMap] = useState(false);
+  const latitude = Number(value.latitude);
+  const longitude = Number(value.longitude);
+  const picked = value.latitude && value.longitude && Number.isFinite(latitude) && Number.isFinite(longitude)
+    && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
+  function locate() {
+    setError('');
+    if (!navigator.geolocation) {
+      setError('Your browser does not support location access. Enter coordinates below.');
+      return;
+    }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(({coords}) => {
+      set({...value, latitude: coords.latitude.toFixed(6), longitude: coords.longitude.toFixed(6)});
+      setLocating(false);
+    }, () => {
+      setLocating(false);
+      setError('Location is unavailable. Check browser permissions or enter coordinates below.');
+    }, {timeout: 10000});
+  }
+  return <>
+    <label>{areaLabel}<input maxLength={150} value={value.area} onChange={e => set({...value, area: e.target.value})}/></label>
+    <label>City or locality<input maxLength={150} value={value.city} onChange={e => set({...value, city: e.target.value})}/></label>
+    <button className="btn secondary" type="button" disabled={locating} onClick={locate}><MapPin size={16}/>{locating ? 'Finding location…' : 'Use my current location'}</button>
+    <button className="inline" type="button" aria-expanded={showMap} onClick={()=>setShowMap(current=>!current)}><MapPin size={16}/>{showMap?'Hide map':'Choose on map'}</button>
+    {showMap&&<div className="map"><LazyMap onPick={(lat,lon)=>set({...value,latitude:lat.toFixed(6),longitude:lon.toFixed(6)})}
+      points={picked?[{id:'location',title:'Selected location',latitude,longitude}]:[]} selected="location"/>
+      <p className="map-pins">{picked?'Location selected.':'Select the approximate location on the map.'}</p></div>}
+    <Status error={error}/>
+    <details open={Boolean(value.latitude || value.longitude) || undefined}>
+      <summary>Enter coordinates or private location details</summary>
+      <div className="stack">
+        <label>Latitude<input type="number" min={-90} max={90} step="any" value={value.latitude} onChange={e => set({...value, latitude: e.target.value})}/></label>
+        <label>Longitude<input type="number" min={-180} max={180} step="any" value={value.longitude} onChange={e => set({...value, longitude: e.target.value})}/></label>
+        <label>Address (optional)<input maxLength={250} value={value.address} onChange={e => set({...value, address: e.target.value})}/></label>
+        <label>Landmark (optional)<input maxLength={150} value={value.landmark} onChange={e => set({...value, landmark: e.target.value})}/></label>
+      </div>
+    </details>
+  </>;
+}
+
+export function ResourceFields<T extends Resource>({value, set, label, categoryLabel = 'What do you need?'}: {
+  value: T; set: (resource: T) => void; label: string; categoryLabel?: string;
+}) {
+  const specificationLabels: Record<string, string> = {
+    Blankets: 'Blanket specifications', Clothes: 'Clothing type and size', Food: 'Dietary requirements',
+    Shelter: 'Occupancy and accessibility needs', 'Animal bedding': 'Species and condition',
+    'Animal assistance': 'Species and reported condition', Volunteering: 'Assistance and availability',
+    'Medical assistance': 'Reported concern and professional referral needs',
+  };
+  return <>
+    <label>{categoryLabel}<select value={value.category} onChange={e => set({...value, category: e.target.value, name: e.target.value})}>
+      {categories.map(category => <option key={category}>{category}</option>)}
+    </select></label>
+    <label>{label}<input maxLength={150} value={value.name} onChange={e => set({...value, name: e.target.value})}/></label>
+    <div className="line"><b>Quantity</b><Count value={value.quantity} max={10000} onChange={quantity => set({...value, quantity})}/></div>
+    <label>{specificationLabels[value.category]||'Specifications'} (optional)<input maxLength={300} value={value.specifications || ''} onChange={e => set({...value, specifications: e.target.value})}/></label>
+  </>;
+}
+
+export function localInputTime(iso?: string) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+export function toIso(value: string, label: string) {
+  const date = new Date(value);
+  if (!value || Number.isNaN(date.getTime())) throw new Error('Enter a valid ' + label + '.');
+  return date.toISOString();
+}
