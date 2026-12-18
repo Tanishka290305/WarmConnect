@@ -10,7 +10,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .domain import Problem
 from . import opportunities
-from . import media, messages
+from . import media, messages, voice
 from .insights import contribution_summary
 from .service import Community
 from .storage import Store, json_value
@@ -105,6 +105,7 @@ def routes(method, path, params, service, data, token):
         ('GET', '/profile/opportunities'): lambda: opportunities.discover(service, params, personalised=True),
         ('POST', '/opportunities'): lambda: opportunities.create(service, data, token),
         ('POST', '/media/photos/upload'): lambda: media.upload(data, service.user_id(), 'photo'),
+        ('POST', '/voice/session'): lambda: voice.session(service.store, service.user_id(), data),
         ('GET', '/conversations'): lambda: messages.list_conversations(service),
     }
     if (method, path) in request_routes:
@@ -142,6 +143,9 @@ def handle_core(event, user):
     http = event.get('requestContext', {}).get('http', {})
     method = http.get('method')
     path = (event.get('rawPath') or http.get('path') or '/').rstrip('/') or '/'
+    if method == 'OPTIONS':
+        # API Gateway adds the CORS headers using the stage's configured origins.
+        return {'statusCode': 204, 'headers': {}, 'body': ''}
     if method == 'GET' and path == '/health':
         return response(200, {'status': 'ok'})
     try:

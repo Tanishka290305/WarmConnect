@@ -2,6 +2,15 @@
   "Version": "2012-10-17",
   "Statement": [
     {
+      "Sid": "ExpandWarmConnectSAMTemplate",
+      "Effect": "Allow",
+      "Action": "cloudformation:CreateChangeSet",
+      "Resource": [
+        "arn:aws:cloudformation:ap-south-1:aws:transform/Serverless-2016-10-31",
+        "arn:aws:cloudformation:ap-south-1:ACCOUNT_ID:stack/warmconnect-dev/*"
+      ]
+    },
+    {
       "Sid": "PassOnlyWarmConnectLambdaRoles",
       "Effect": "Allow",
       "Action": "iam:PassRole",
@@ -175,6 +184,15 @@
       "Resource": "arn:aws:apigateway:ap-south-1::/apis/*"
     },
     {
+      "Sid": "TagWarmConnectHTTPStages",
+      "Effect": "Allow",
+      "Action": "apigateway:TagResource",
+      "Resource": [
+        "arn:aws:apigateway:ap-south-1::/apis/*/stages",
+        "arn:aws:apigateway:ap-south-1::/apis/*/stages/*"
+      ]
+    },
+    {
       "Sid": "ManageHTTPAPITags",
       "Effect": "Allow",
       "Action": [
@@ -184,7 +202,10 @@
         "apigateway:PUT",
         "apigateway:DELETE"
       ],
-      "Resource": "arn:aws:apigateway:ap-south-1::/tags/arn:aws:apigateway:ap-south-1::/apis/*"
+      "Resource": [
+        "arn:aws:apigateway:ap-south-1::/tags/arn:aws:apigateway:ap-south-1::/apis/*",
+        "arn:aws:apigateway:ap-south-1::/tags/arn%3Aaws%3Aapigateway%3Aap-south-1%3A%3A%2Fv2%2Fapis%2F*"
+      ]
     }
   ]
 }

@@ -23,10 +23,17 @@ class OptionalServices(unittest.TestCase):
         client.assert_not_called()
         self.assertEqual(error.exception.status, 400)
 
-    def test_upload_sets_private_size_limited_policy(self):
+    def test_photo_upload_signs_size_type_and_no_overwrite(self):
         with patch.object(media, 'bucket', return_value='example-test-bucket'), patch.object(media, 's3') as client:
-            client.return_value.generate_presigned_post.return_value = {'url': 'https://example.invalid', 'fields': {}}
-            result = media.upload({'contentType': 'image/png'}, 'local-reporter', 'photo')
+            client.return_value.generate_presigned_url.return_value = 'https://example.invalid'
+            result = media.upload({'contentType': 'image/png', 'size': 300}, 'local-reporter', 'photo')
         self.assertTrue(result['key'].startswith('photos/local-reporter/'))
-        self.assertIn(['content-length-range', 1, media.PHOTO_MAX],
-                      client.return_value.generate_presigned_post.call_args.kwargs['Conditions'])
+        self.assertEqual(result['headers'], {'If-None-Match': '*', 'Content-Type': 'image/png'})
+        self.assertEqual(client.return_value.generate_presigned_url.call_args.kwargs['Params'],
+                         {'Bucket': 'example-test-bucket', 'Key': result['key'], 'ContentType': 'image/png',
+                          'ContentLength': 300, 'IfNoneMatch': '*'})
+
+    def test_photo_type_is_validated_from_headers(self):
+        self.assertTrue(media.matches_photo_content('image/png', bytes.fromhex('89504e470d0a1a0a0000000d')))
+        self.assertFalse(media.matches_photo_content('image/png', b'<html>'))
+        self.assertFalse(media.matches_photo_content('image/webp', b'RIFF0000WAVE'))

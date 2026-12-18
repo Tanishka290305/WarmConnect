@@ -475,11 +475,12 @@ export function Pickup(){
   const result=useRemote<Offer>(id?'/offers/'+encodeURIComponent(id):null);
   const action=useAction();
   const d=result.data;
+  const photo=useRemote<{url:string}>(d?.hasPhoto?'/offers/'+d.id+'/photo':null);
   const org=useProfile().data?.organisationId;
   const canCollect=d?.status==='scheduled'&&d.organisationId===org;
   const canAccept=d&&['accepted','listed'].includes(d.status)&&org;
   return <><Heading title="Pickup details" back="/ngo"/><Status {...result}/>{!id&&<CTA to="/ngo">Choose a pickup</CTA>}
-    {d&&<div className="split"><PhotoPanel image="pickup" title={d.total+' '+d.name.toLowerCase()} sub={d.condition}/><div className="panel stack">
+    {d&&<div className="split"><PhotoPanel image={photo.data?.url||'pickup'} title={d.total+' '+d.name.toLowerCase()} sub={d.condition}/><div className="panel stack">
       <h2>Collection details</h2><div className="fact"><Package/>{d.status}</div><div className="fact"><MapPin/>{d.location.area}, {d.location.city}</div><div className="fact"><Clock/>{formatTime(d.availableFrom)} – {formatTime(d.availableUntil)}</div>
       {d.location.address&&<div className="fact">{d.location.address}</div>}{d.contact&&<div className="fact">{d.contact}</div>}
       {d.instructions&&<p className="notice">{d.instructions}</p>}

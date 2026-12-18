@@ -30,7 +30,7 @@ Use Node 22, Python 3.13, and [DynamoDB Local](https://docs.aws.amazon.com/amazo
 | Account | `GET /profile`, `PATCH /profile`, `GET /profile/requests` |
 | Discovery and impact | `GET /groups`, `GET /weather`, `GET /offers/nearby`, `GET /impact` |
 | Volunteering | `GET /opportunities`, `GET /opportunities/{id}`, `POST /opportunities`, `POST /opportunities/{id}/interest`, `GET /profile/opportunities`, `GET /profile/opportunities/{id}` |
-| AI and voice | `POST /ai/extract`, `POST /ai/assistant`, `POST /ai/audio/upload`, `POST /ai/audio/transcribe`, `GET /ai/audio/jobs/{id}` |
+| AI and voice | `POST /ai/extract`, `POST /ai/assistant`, `POST /voice/session` |
 | Photos | `POST /media/photos/upload`, `GET /requests/{id}/photo`, `GET /offers/{id}/photo` |
 | Chats and rewards | `GET /conversations`, `GET /conversations/{id}`, `POST /conversations/{id}`, `POST /conversations/{id}/read`, `GET /profile/rewards` |
 | Health | `GET /health` |
@@ -54,7 +54,9 @@ sam deploy --template-file infrastructure/template.yaml --stack-name warmconnect
 
 Review the change set and execute it only after deployment approval. In Amplify Hosting, set the variables from [.env.example](.env.example) using the stack outputs and add the [SPA rewrite](infrastructure/amplify-rewrites.json). Update the stack with the hosted `FrontendOrigin` and the same model and domain parameters. The hosted origin enables the matching API CORS and Cognito sign-in callback. Verify email registration, sign-in, request creation, partial fulfilment, and the demo organisation with the deployed frontend before sharing its URL.
 
-After registration, a seed operator can copy the approved organisation user's **User ID (sub)** from **Cognito → User pools → warmconnect-dev → Users**. The command below previews the seed. Add `--apply` after confirming the account and organisation details. Photos and transcription use the optional `EnableMedia=true` stack parameter and the P2 permissions in the IAM guide.
+After registration, a seed operator can copy the approved organisation user's **User ID (sub)** from **Cognito → User pools → warmconnect-dev → Users**. The command below previews the seed. Add `--apply` after confirming the account and organisation details.
+
+Set `EnableMedia=true` to enable the private image bucket and set `EnableVoice=true` to enable Amazon Transcribe Streaming. The core Lambda needs the matching permissions from the [IAM guide](docs/aws-iam-console.md). Audio is sent directly to Transcribe during the session. The browser shows the text for review and submits it through the existing application APIs.
 
 ```powershell
 python -m backend.seed_organisation --profile PROFILE --region ap-south-1 --table warmconnect-dev --organisation-id demo-winter-aid --name 'Demo Winter Aid' --city Jaipur --type 'Community organisation' --cognito-sub COGNITO_SUB

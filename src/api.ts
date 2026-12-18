@@ -341,9 +341,20 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
 
 export async function uploadMedia(path:string, file:Blob) {
   const contentType=file.type.split(';',1)[0];
-  const upload=await api<{url:string;key:string;fields:Record<string,string>}>(path,{
-    method:'POST',body:{contentType},
+  const upload=await api<{url:string;key:string;method?:'PUT';headers?:Record<string,string>;fields?:Record<string,string>}>(path,{
+    method:'POST',body:{contentType,size:file.size},
   });
+  if(upload.method==='PUT'){
+    let result:Response;
+    try {
+      result=await fetch(upload.url,{method:'PUT',headers:upload.headers,body:file,redirect:'error'});
+    } catch {
+      throw new Error('Could not reach private image storage. Try again or remove the attachment.');
+    }
+    if(!result.ok)throw new Error('Could not upload this file. Try again or remove the attachment.');
+    return upload.key;
+  }
+  if(!upload.fields)throw new Error('WarmConnect did not return an upload form.');
   const form=new FormData();
   for(const [key,value] of Object.entries(upload.fields))form.append(key,value);
   form.append('file',file,'warmconnect-upload');

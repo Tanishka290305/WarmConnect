@@ -1,6 +1,6 @@
 # WarmConnect AWS access setup
 
-These policies target the `warmconnect-dev` stack in **Asia Pacific (Mumbai)** (`ap-south-1`). They cover the P0 backend and static frontend. The P2 policies are separate because photos, voice, certificates, and real-time messaging come later. Granting the IAM policies and deploying resources are separate steps. Stop after step 4 if deployment approval is pending.
+These policies target the `warmconnect-dev` stack in **Asia Pacific (Mumbai)** (`ap-south-1`). The core permissions are separate from the private image and voice permissions.
 
 ## 1. Fill in the JSON
 
@@ -54,16 +54,16 @@ The read-only AWS check found `AWSServiceRoleForAPIGateway` in this account. For
 
 After the P0 pool exists, register the designated demo user through the Cognito email flow and confirm their email. If delegating demo setup, replace `COGNITO_USER_POOL_ID` in [10-demo-organisation-admin.json](../infrastructure/iam/10-demo-organisation-admin.json) and attach it to the approved seed operator. It allows reading users from that pool and writing only organisation and membership records in the project table. Normal app users receive no AWS console or DynamoDB permissions.
 
-## P1 and P2 permissions
+## Image and streaming voice permissions
 
 P1's Open-Meteo calls, browser geolocation and Leaflet/OpenStreetMap rendering use HTTPS. Grouping, impact, and volunteer records use the existing core permissions. There are no additional AWS IAM policies for P1.
 
 | When enabling this feature | JSON file | Attach to |
 | --- | --- | --- |
 | P2 private photos | [07-p2-core-media.json](../infrastructure/iam/07-p2-core-media.json) | Core Lambda role |
-| P2 batch speech-to-text with a private S3 output | [08-p2-ai-transcribe.json](../infrastructure/iam/08-p2-ai-transcribe.json) | AI Lambda role |
+| P2 live microphone transcription | [12-voice-streaming.json](../infrastructure/iam/12-voice-streaming.json) | Core Lambda role |
 | P2 named private media bucket | [09-p2-cloudformation-media-bucket.json](../infrastructure/iam/09-p2-cloudformation-media-bucket.json) | CloudFormation role |
 
-The voice policy allows non-deferred Transcribe jobs named `warmconnect-dev-*`, with input under `audio/` and output under `transcripts/`. Enable these policies and set the CloudFormation parameter `EnableMedia=true` when approval covers S3 and Transcribe usage. The template expires recordings and transcripts after one day. Chat uses the HTTP API and DynamoDB. The browser generates certificates from confirmed delivery totals. [Transcribe IAM policy examples](https://docs.aws.amazon.com/transcribe/latest/dg/security_iam_id-based-policy-examples.html)
+Enable the image permissions with `EnableMedia=true`. This creates the photo bucket with encryption, public access blocked, and a secure-transport policy. The core Lambda signs requests to the Mumbai S3 endpoint after authenticating users and checking the attachment's ownership. Enable the separate Mumbai streaming permission with `EnableVoice=true`. The core Lambda signs a short-lived Transcribe WebSocket URL. WarmConnect uses no audio bucket. The [legacy batch policy](../infrastructure/iam/08-p2-ai-transcribe.json) is retained for reference. [Transcribe Streaming permissions](https://docs.aws.amazon.com/transcribe/latest/dg/streaming-setting-up.html)
 
 If first invocation of the chosen model fails with a Marketplace entitlement error, have an account administrator review the model in **Amazon Bedrock → Model catalog** in Mumbai. After approval for any applicable terms and charges, the administrator can enable the model or make the initial test invocation using an authorised identity. The AI runtime policy grants only inference on the configured model. [Bedrock model access](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html)

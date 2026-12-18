@@ -1,86 +1,129 @@
 import {useEffect,useRef,useState} from 'react';
 import {Mic} from 'lucide-react';
-import {api,message,uploadMedia} from './api';
+import {api,message} from './api';
 import {Status,useAction,useProfile} from './live';
+import {audioEvent,transcriptEvent} from './voice-stream';
+
+type VoiceSession={url:string;sampleRate:number;maxSeconds:number};
+type Capture={
+  cancel:AbortController;
+  socket?:WebSocket;
+  microphone?:MediaStream;
+  context?:AudioContext;
+  processor?:AudioWorkletNode;
+  timer?:number;
+  stopping:boolean;
+  results:Map<string,string>;
+};
+
+function release(capture:Capture){
+  capture.cancel.abort();
+  window.clearTimeout(capture.timer);
+  capture.microphone?.getTracks().forEach(track=>track.stop());
+  capture.processor?.port.close();
+  capture.processor?.disconnect();
+  if(capture.socket&&capture.socket.readyState<WebSocket.CLOSING)capture.socket.close();
+  if(capture.context&&capture.context.state!=='closed')void capture.context.close();
+}
 
 export default function VoiceInput({onText}:{onText:(text:string)=>void}){
   const action=useAction();
   const language=useProfile().data?.preferences.voice||'Hindi + English';
-  const recorder=useRef<MediaRecorder|undefined>(undefined);
-  const stream=useRef<MediaStream|undefined>(undefined);
-  const recordingTimeout=useRef<number|undefined>(undefined);
-  const polling=useRef<AbortController|undefined>(undefined);
-  const mounted=useRef(false);
-  const [status,setStatus]=useState<'idle'|'recording'|'transcribing'>('idle');
+  const active=useRef<Capture|null>(null);
+  const [status,setStatus]=useState<'idle'|'connecting'|'listening'|'finishing'>('idle');
+  const [preview,setPreview]=useState('');
   const [error,setError]=useState('');
-  useEffect(()=>{
-    mounted.current=true;
-    return ()=>{
-      mounted.current=false;
-      stream.current?.getTracks().forEach(track=>track.stop());
-      window.clearTimeout(recordingTimeout.current);
-      polling.current?.abort();
-    };
-  },[]);
 
-  async function transcribe(audio:Blob){
-    const controller=new AbortController();
-    polling.current=controller;
-    setStatus('transcribing');
-    setError('');
-    try{
-      const key=await uploadMedia('/ai/audio/upload',audio);
-      if(controller.signal.aborted)return;
-      const {job}=await api<{job:string}>('/ai/audio/transcribe',{method:'POST',body:{key,language},signal:controller.signal});
-      for(let attempt=0;attempt<40;attempt++){
-        if(controller.signal.aborted)return;
-        const result=await api<{status:string;text?:string}>('/ai/audio/jobs/'+job,{signal:controller.signal});
-        if(result.status==='COMPLETED'){
-          if(!result.text)throw new Error('No speech was detected. Try another recording or type your update.');
-          onText(result.text);
-          return;
-        }
-        if(result.status==='FAILED')throw new Error('The recording could not be transcribed. Try again or enter text.');
-        await new Promise(resolve=>window.setTimeout(resolve,3000));
-      }
-      throw new Error('Transcription is still processing. You can enter text to continue.');
-    }catch(failure){if(!controller.signal.aborted)setError(message(failure))}
-    finally{if(!controller.signal.aborted)setStatus('idle')}
+  useEffect(()=>()=>{if(active.current){release(active.current);active.current=null}},[]);
+
+  function finish(capture:Capture,failure?:string){
+    if(active.current!==capture)return;
+    active.current=null;
+    release(capture);
+    const spoken=Array.from(capture.results.values()).join(' ').trim().slice(0,3000);
+    if(spoken)onText(spoken);
+    setPreview('');
+    setStatus('idle');
+    setError(failure||(!spoken?'No speech was detected. Try again or type your update.':''));
   }
 
-  async function begin(){
-    if(status==='recording'){recorder.current?.stop();return}
-    if(status==='transcribing'||!action.requireSignIn())return;
+  function stop(capture:Capture){
+    if(capture.stopping||active.current!==capture)return;
+    capture.stopping=true;
+    setStatus('finishing');
+    capture.microphone?.getTracks().forEach(track=>track.stop());
+    capture.processor?.port.postMessage({stop:true});
+    window.clearTimeout(capture.timer);
+    capture.timer=window.setTimeout(()=>finish(capture),8000);
+  }
+
+  async function start(){
+    if(active.current||!action.requireSignIn())return;
     setError('');
+    setPreview('');
+    const capture:Capture={cancel:new AbortController(),stopping:false,results:new Map()};
+    active.current=capture;
+    setStatus('connecting');
     try{
-      if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==='undefined')throw new Error('This browser does not support microphone recording.');
-      const capture=await navigator.mediaDevices.getUserMedia({audio:true});
-      if(!mounted.current){capture.getTracks().forEach(track=>track.stop());return}
-      stream.current=capture;
-      const mimeType=['audio/webm','audio/mp4'].find(value=>MediaRecorder.isTypeSupported(value));
-      if(!mimeType)throw new Error('This browser cannot record a supported audio format.');
-      const active=new MediaRecorder(capture,{mimeType});
-      recorder.current=active;
-      const chunks:Blob[]=[];
-      active.ondataavailable=event=>{if(event.data.size)chunks.push(event.data)};
-      active.onstop=()=>{
-        window.clearTimeout(recordingTimeout.current);
-        capture.getTracks().forEach(track=>track.stop());
-        if(!mounted.current)return;
-        if(active===recorder.current&&chunks.length)void transcribe(new Blob(chunks,{type:mimeType}));
-        else setStatus('idle');
+      if(!navigator.mediaDevices?.getUserMedia||typeof AudioWorkletNode==='undefined')
+        throw new Error('This browser does not support microphone dictation.');
+      const context=new AudioContext({sampleRate:16000});
+      capture.context=context;
+      await context.resume();
+      const microphone=await navigator.mediaDevices.getUserMedia({audio:true});
+      if(active.current!==capture){microphone.getTracks().forEach(track=>track.stop());return}
+      capture.microphone=microphone;
+      await context.audioWorklet.addModule('/voice-pcm.worklet.js');
+      const session=await api<VoiceSession>('/voice/session',{
+        method:'POST',body:{language},signal:capture.cancel.signal,
+      });
+      if(active.current!==capture)return;
+      if(context.sampleRate!==session.sampleRate)throw new Error('This browser could not open the required audio format.');
+
+      const socket=new WebSocket(session.url);
+      capture.socket=socket;
+      socket.binaryType='arraybuffer';
+      socket.onmessage=event=>{
+        if(active.current!==capture)return;
+        try{
+          const partial:string[]=[];
+          for(const row of transcriptEvent(event.data)){
+            const spoken=row.Alternatives[0]?.Transcript?.trim();
+            if(!spoken)continue;
+            if(row.IsPartial)partial.push(spoken);
+            else capture.results.set(row.ResultId,spoken);
+          }
+          const updated=[...capture.results.values(),...partial].join(' ');
+          if(updated)setPreview(updated.slice(-3000));
+        }catch(failure){finish(capture,message(failure))}
       };
-      active.start();
-      setStatus('recording');
-      recordingTimeout.current=window.setTimeout(()=>{if(active.state==='recording')active.stop()},60000);
-    }catch(failure){
-      stream.current?.getTracks().forEach(track=>track.stop());
-      setError(message(failure));
-      setStatus('idle');
-    }
+      socket.onerror=()=>finish(capture,'Could not connect to voice transcription. Try again or type your update.');
+      socket.onclose=()=>finish(capture,capture.stopping?undefined:'The microphone connection closed. Review any text received.');
+      socket.onopen=()=>{
+        if(active.current!==capture)return;
+        window.clearTimeout(capture.timer);
+        try{
+          const processor=new AudioWorkletNode(context,'warmconnect-pcm');
+          capture.processor=processor;
+          processor.port.onmessage=({data}:{data:{data?:ArrayBuffer;done?:boolean}})=>{
+            if(active.current!==capture||socket.readyState!==WebSocket.OPEN)return;
+            if(socket.bufferedAmount>64000){finish(capture,'The microphone connection is too slow. Try again.');return}
+            if(data.done)socket.send(audioEvent());
+            else if(data.data)socket.send(audioEvent(data.data));
+          };
+          context.createMediaStreamSource(microphone).connect(processor);
+          processor.connect(context.destination);
+          setStatus('listening');
+          capture.timer=window.setTimeout(()=>stop(capture),session.maxSeconds*1000);
+        }catch(failure){finish(capture,message(failure))}
+      };
+      capture.timer=window.setTimeout(()=>finish(capture,'The microphone connection took too long. Try again.'),9000);
+    }catch(failure){finish(capture,message(failure))}
   }
 
-  return <><button type="button" className="btn secondary" disabled={status==='transcribing'} onClick={()=>void begin()}>
-    <Mic size={17}/>{status==='recording'?'Stop recording':status==='transcribing'?'Transcribing…':'Dictate with your microphone'}
-  </button><Status error={error}/></>;
+  const label={idle:'Dictate with your microphone',connecting:'Connecting microphone…',listening:'Stop dictation',finishing:'Finishing transcript…'}[status];
+  return <><button type="button" className="btn secondary" disabled={status==='connecting'||status==='finishing'}
+    onClick={()=>{if(status==='listening'&&active.current)stop(active.current);else void start()}}>
+    <Mic size={17}/>{label}
+  </button>{preview&&<p className="notice" aria-label="Live transcript">{preview}</p>}<Status error={error}/></>;
 }

@@ -20,11 +20,17 @@ Parameters:
     Type: String
     AllowedValues: ['true', 'false']
     Default: 'false'
-    Description: Enable private photo uploads and Transcribe audio storage
+    Description: Enable private photo uploads
+  EnableVoice:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+    Description: Enable Amazon Transcribe Streaming without audio storage
 
 Conditions:
   HasFrontendOrigin: !Not [!Equals [!Ref FrontendOrigin, '']]
   HasMedia: !Equals [!Ref EnableMedia, 'true']
+  HasVoice: !Equals [!Ref EnableVoice, 'true']
 
 Globals:
   Function:
@@ -56,21 +62,34 @@ Resources:
         RestrictPublicBuckets: true
       CorsConfiguration:
         CorsRules:
-          - AllowedMethods: [POST]
+          - AllowedMethods: [PUT, GET]
+            AllowedHeaders: [content-type, if-none-match]
             AllowedOrigins:
               - 'http://127.0.0.1:5173'
               - 'http://localhost:5173'
               - !If [HasFrontendOrigin, !Ref FrontendOrigin, !Ref 'AWS::NoValue']
-      LifecycleConfiguration:
-        Rules:
-          - Id: ExpireVoiceRecording
-            Status: Enabled
-            Prefix: audio/
-            ExpirationInDays: 1
-          - Id: ExpireVoiceTranscript
-            Status: Enabled
-            Prefix: transcripts/
-            ExpirationInDays: 1
+      Tags:
+        - Key: Project
+          Value: WarmConnect
+
+  MediaBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: HasMedia
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Bucket: !Ref MediaBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: RequireTLS
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt MediaBucket.Arn, !Sub '${MediaBucket.Arn}/*']
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
 
   CommunityTable:
     Type: AWS::DynamoDB::Table
@@ -183,6 +202,7 @@ Resources:
           WARMCONNECT_TABLE: !Ref CommunityTable
           WARMCONNECT_WEATHER_ENABLED: '1'
           WARMCONNECT_MEDIA_BUCKET: !If [HasMedia, !Ref MediaBucket, !Ref 'AWS::NoValue']
+          WARMCONNECT_VOICE_STREAMING: !If [HasVoice, '1', '0']
           WARMCONNECT_COGNITO_USERINFO_URL: !Sub 'https://${CognitoDomainPrefix}.auth.${AWS::Region}.amazoncognito.com/oauth2/userInfo'
 
   AiFunction:
@@ -198,8 +218,6 @@ Resources:
         Variables:
           WARMCONNECT_BEDROCK_MODEL_ID: !Ref BedrockModelId
           WARMCONNECT_BEDROCK_REGION: !Ref AWS::Region
-          WARMCONNECT_MEDIA_BUCKET: !If [HasMedia, !Ref MediaBucket, !Ref 'AWS::NoValue']
-          WARMCONNECT_JOB_PREFIX: !Ref AWS::StackName
 
   HttpApi:
     Type: AWS::ApiGatewayV2::Api
