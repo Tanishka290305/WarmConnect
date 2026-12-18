@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
 import {ArrowRight,MapPin,Check,Package,Clock} from 'lucide-react';
 import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput} from './shared';
-import {categories,formatTime,message,uploadMedia,type Allocation,type AssistantReply,type DemandGroup,type Location,type Match,type NearbyOffer,type Need,type Offer,type Opportunity,type Organisation,type RequestInput,type Resource} from './api';
+import {formatTime,message,uploadMedia,type Allocation,type AssistantReply,type DemandGroup,type Location,type Match,type NearbyOffer,type Need,type Offer,type Opportunity,type Organisation,type RequestInput,type Resource} from './api';
 import {Status,useAction,useAssistantPageContext,useCityCenter,useLive,useNearby,useProfile,useRemote} from './live';
 import {blankLocation,formatLocation,LiveNeedCard,localInputTime,LocationFields,NearbyRadiusSelect,requestImage,requestTitle,SaveRequest,toIso,validLocation,type LocationDraft} from './live-ui';
 import {stateForCity} from './india-locations';
@@ -11,18 +11,28 @@ import LazyMap from './LazyMap';
 import VoiceInput from './VoiceInput';
 import {addressAt,browserLocation,browsingCity,searchRadii,type Coordinates} from './places';
 
-function PhotoPanel({image,title,sub,photoUpload}:{image?:string,title:string,sub?:string,photoUpload?:{photo:string;set:(value:string)=>void;description?:string;disabled?:boolean}}){
+function PhotoPanel({image,title,sub,photoUpload}:{image?:string,title:string,sub?:string,photoUpload?:{photo:string;set:(value:string)=>void;description?:string;disabled?:boolean;compactChange?:boolean}}){
   return <aside className="photo-panel">
     {image&&<Art name={image} alt={title}/>}
     <div><h2>{title}</h2>{sub&&<p>{sub}</p>}{photoUpload&&<div className="request-photo-actions">
-      <PhotoInput cardDescription={photoUpload.description||'Helps helpers know what to bring'} label={photoUpload.photo?'Change photo':'Take a photo'} set={photoUpload.set} disabled={photoUpload.disabled}/>
+      <PhotoInput cardDescription={photoUpload.description||'Helps helpers know what to bring'} label={photoUpload.photo?'Change photo':'Take a photo'} set={photoUpload.set} disabled={photoUpload.disabled} compact={Boolean(photoUpload.photo&&photoUpload.compactChange)}/>
       {photoUpload.photo&&<button type="button" className="inline" disabled={photoUpload.disabled} onClick={()=>photoUpload.set('')}>Remove photo</button>}
     </div>}</div>
   </aside>;
 }
 
 type Extraction={summary:string;questions:string[];beneficiary?:string;locationHint?:string;items:(Omit<Resource,'quantity'>&{quantity:number|null})[]};
-const beneficiaryTypes=['Myself','My family','Someone else','Animal','Organisation or community'];
+const beneficiaryTypes=[
+  {value:'Myself',label:'Myself'},
+  {value:'Someone else',label:'Someone else'},
+  {value:'Animal',label:'Animal'},
+  {value:'Organisation or community',label:'Organisation'},
+];
+
+function requestBeneficiary(value?:string){
+  if(value==='My family')return 'Someone else';
+  return beneficiaryTypes.find(option=>option.value===value||option.label===value)?.value;
+}
 const requestCategories=[
   {category:'Blankets',label:'Blanket'},
   {category:'Food',label:'Food'},
@@ -86,12 +96,13 @@ export function RequestForm(){
   const {state}=useLocation();
   const assistant=(state?.assistant as AssistantReply|undefined)?.draft;
   const editing=params.has('edit')?draft:null;
-  const [who,setWho]=useState(editing?.beneficiary || assistant?.beneficiary || 'My family');
+  const [who,setWho]=useState(requestBeneficiary(editing?.beneficiary || assistant?.beneficiary)||'Myself');
   const [items,setItems]=useState<RequestItem[]>(()=>{
     const resources=editing?.items || assistant?.items || [];
     return resources.length?requestItems(resources):[requestResource];
   });
   const [loc,setLoc]=useState<LocationDraft>(editing?{...editing.location,address:editing.location.address||editing.location.area,state:editing.location.state||stateForCity(editing.location.city),latitude:String(editing.location.latitude),longitude:String(editing.location.longitude)}:{...blankLocation,address:assistant?.locationHint||'',city:profile?.city || '',state:profile?.state||stateForCity(profile?.city)});
+  const [addressOpen,setAddressOpen]=useState(false);
   const [desc,setDesc]=useState(editing?.description || assistant?.summary || '');
   const [urg,setUrg]=useState(editing?.urgent || false);
   const [optional,setOptional]=useState(()=>optionalRequestDetails(editing));
@@ -110,8 +121,10 @@ export function RequestForm(){
       if(!validPhone(contact))throw new Error('Enter a valid contact phone number before reviewing.');
       if(items.some(item=>!item.category))throw new Error('Choose what you need for each item.');
       if(items.some(item=>!Number.isInteger(item.quantity)||item.quantity<1||item.quantity>10000))throw new Error('Enter a whole-number quantity from 1 to 10,000 for each item.');
+      let location:Location;
+      try{location=validLocation(loc)}catch(failure){setAddressOpen(true);throw failure}
       const body:RequestInput={beneficiary:who,items:items.map(item=>({...item,name:item.category})),description:desc,urgent:urg,
-        location:validLocation(loc),contact:contact.trim(),...checkedOptionalDetails(optional)};
+        location,contact:contact.trim(),...checkedOptionalDetails(optional)};
       if(!extraction.requireSignIn())return;
       setDraft(body);
       go('/review',{state:{photo}});
@@ -123,14 +136,18 @@ export function RequestForm(){
   async function extract(){
     const result=await extraction.run<Extraction>('/ai/extract','POST',{text:desc,mode:'request'},false);
     if(!result)return;
-    if(result.beneficiary&&beneficiaryTypes.includes(result.beneficiary))setWho(result.beneficiary);
+    const beneficiary=requestBeneficiary(result.beneficiary);
+    if(beneficiary)setWho(beneficiary);
     if(result.locationHint)setLoc(current=>current.address?current:{...current,address:result.locationHint!});
     if(result.items.length)setItems(requestItems(result.items));
   }
 
-  return <><Heading title="Request help" sub="Get help for yourself, your family, or someone in your community."/>
-    <div className="split"><PhotoPanel image={photo||undefined} title="Winter essentials" photoUpload={{photo,set:setPhoto}}/><section className="panel stack">
-      <h3>Who needs help?</h3><Choices items={beneficiaryTypes} value={who} set={setWho}/>
+  return <><Heading title="Request help" sub="Get help for yourself, someone else, an animal, or an organisation."/>
+    <div className="split"><PhotoPanel image={photo||undefined} title="Winter essentials" photoUpload={{photo,set:setPhoto,compactChange:true}}/><section className="panel stack">
+      <h3>Who needs help?</h3>
+      <div className="choices request-categories" role="group" aria-label="Who needs help?">
+        {beneficiaryTypes.map(({value,label})=><button key={value} type="button" aria-pressed={who===value} className={who===value?'chosen':''} onClick={()=>setWho(value)}>{label}</button>)}
+      </div>
       <div className="request-description">
         <label>Describe the need<textarea maxLength={2000} value={desc} placeholder="What would help, and where?" onChange={e=>setDesc(e.target.value)}/></label>
         <VoiceInput iconOnly onText={value=>setDesc(value.slice(0,2000))}/>
@@ -145,12 +162,14 @@ export function RequestForm(){
         <label className="line quantity-field">Quantity<input type="number" inputMode="numeric" min={1} max={10000} step={1} required value={item.quantity||''} onChange={e=>updateItem(index,{quantity:e.target.valueAsNumber||0})}/></label>
         {items.length>1&&<button className="inline" onClick={()=>setItems(current=>current.filter((_,i)=>i!==index))}>Remove item</button>}
       </section>)}
-      <button className="inline" disabled={items.length>=15} onClick={()=>setItems(current=>[...current,requestResource])}>Add another item</button>
-      <LocationFields value={loc} set={setLoc}/>
-      <OptionalRequestFields value={optional} set={setOptional}/>
       <label>Contact phone number (required)<input type="tel" autoComplete="tel" required maxLength={40} placeholder="Phone number" value={contact} onChange={e=>setContact(e.target.value)}/></label>
       <small>Signed-in users can see this number in your request details.</small>
       <label className="check"><input type="checkbox" checked={urg} onChange={e=>setUrg(e.target.checked)}/> Urgent request</label>
+      <details className="optional-details" open={addressOpen} onToggle={event=>setAddressOpen(event.currentTarget.open)}>
+        <summary>Address (required)</summary>
+        <div className="stack"><LocationFields value={loc} set={setLoc}/></div>
+      </details>
+      <OptionalRequestFields value={optional} set={setOptional}/>
       {items.some(item=>['Medical assistance','Animal assistance'].includes(item.category))&&<p className="notice">Seek appropriate professional care for medical needs or injured animals.</p>}
       <Status error={error}/><button className="btn" onClick={review}>Review request<ArrowRight size={17}/></button>
     </section></div></>;
@@ -168,7 +187,8 @@ export function Review(){
   if(!draft)return <><Heading title="Review request" back="/request"/><p className="notice">Start a request to review it here.</p><CTA to="/request">Request help</CTA></>;
   const d=draft;
   const back='/request';
-  const facts:Record<string,string>={Beneficiary:d.beneficiary,Location:formatLocation(d.location,true),Urgency:d.urgent?'High':'Normal','Contact phone number':d.contact};
+  const beneficiary=requestBeneficiary(d.beneficiary)||d.beneficiary;
+  const facts:Record<string,string>={Beneficiary:beneficiaryTypes.find(option=>option.value===beneficiary)?.label||beneficiary,Location:formatLocation(d.location,true),Urgency:d.urgent?'High':'Normal','Contact phone number':d.contact};
   if(d.requiredBy)facts['Required by']=formatTime(d.requiredBy);
   if(d.beneficiaryCount)facts['Number of beneficiaries']=String(d.beneficiaryCount);
   if(d.additionalInfo)facts['Any other information']=d.additionalInfo;
@@ -178,7 +198,7 @@ export function Review(){
     try{
       const key=photo&&(photoKey||await uploadMedia('/media/photos/upload',await (await fetch(photo)).blob()));
       if(key&&key!==photoKey)setPhotoKey(key);
-      const posted=await action.run<Need>('/requests','POST',{...d,photoKey:key||undefined,photoPublic:Boolean(key)});
+      const posted=await action.run<Need>('/requests','POST',{...d,beneficiary,photoKey:key||undefined,photoPublic:Boolean(key)});
       if(posted){setDraft(null);go('/requests/'+posted.id)}
     }catch(failure){setError(message(failure))}
     finally{setPending(false)}
@@ -196,8 +216,8 @@ export function Discover({map=false,volunteer=false}:{map?:boolean,volunteer?:bo
   const {data:profile}=useProfile();
   const [params,setParams]=useSearchParams();
   const suggested=params.get('category')||'';
-  const [category,setCategory]=useState(categories.includes(suggested)?suggested:'All categories');
-  const [activity,setActivity]=useState('Nearby');
+  const availableCategories=requestCategories.map(({category})=>category);
+  const [category,setCategory]=useState(availableCategories.includes(suggested)?suggested:'All categories');
   const [pin,setPin]=useState('');
   const [priority,setPriority]=useState('');
   const [beneficiary,setBeneficiary]=useState('');
@@ -301,17 +321,16 @@ export function Discover({map=false,volunteer=false}:{map?:boolean,volunteer?:bo
       <button className="inline" disabled={locating} onClick={()=>void locate()}><MapPin size={16}/>{locating?'Finding your city…':'Use my location'}</button>
     </div>
     <div className="toolbar">
-      {volunteer?<Choices items={['Nearby','My activity']} value={activity} set={setActivity}/>:<div className="choices"><Link className={!map?'chosen':''} to={'/nearby'+query}>List</Link><Link className={map?'chosen':''} to={'/map'+query}>Map</Link></div>}
+      {!volunteer&&<div className="choices"><Link className={!map?'chosen':''} to={'/nearby'+query}>List</Link><Link className={map?'chosen':''} to={'/map'+query}>Map</Link></div>}
       <NearbyRadiusSelect value={radius} set={value=>{const next=new URLSearchParams(params);next.set('radius',String(value??'city'));setParams(next)}}/>
-      <select aria-label="Category" value={category} onChange={e=>setCategory(e.target.value)}>{['All categories',...categories].map(key=><option key={key}>{key}</option>)}</select>
+      <select aria-label="Category" value={category} onChange={e=>setCategory(e.target.value)}>{['All categories',...availableCategories].map(key=><option key={key}>{key}</option>)}</select>
       <select aria-label="Beneficiary" value={beneficiary} onChange={e=>setBeneficiary(e.target.value)}><option value="">People and animals</option><option value="human">People</option><option value="animal">Animals</option></select>
       <select aria-label="Priority" value={priority} onChange={e=>setPriority(e.target.value)}><option value="">Any priority</option><option value="urgent">Urgent</option><option value="high">High</option><option value="normal">Normal</option></select>
-      <label className="check"><input type="checkbox" checked={outstanding} onChange={e=>setOutstanding(e.target.checked)}/> Items available to pledge</label>
-      {volunteer&&<Link className="inline" to="/opportunities">Organisation activities</Link>}
+      {!volunteer&&<label className="check"><input type="checkbox" checked={outstanding} onChange={e=>setOutstanding(e.target.checked)}/> Items available to pledge</label>}
     </div>
     <Status loading={nearby.loading||findingCenter} error={nearby.error||locationError||(radius!==undefined&&!currentLocation?cityCenter?.error:undefined)}/>
     {radius!==undefined&&origin&&<p className="meta">Within {radius} km of {currentLocation?'your location':city+' city centre'}.</p>}
-    {activity==='My activity'?<Row to="/commitment" title="My commitments"/>:map?<div className="split"><div className="map"><LazyMap points={points} initial={origin} selected={pin||selected?.id} onSelect={point=>setPin(point.id)}/></div>
+    {map?<div className="split"><div className="map"><LazyMap points={points} initial={origin} selected={pin||selected?.id} onSelect={point=>setPin(point.id)}/></div>
       {selected?<LiveNeedCard need={selected}/>:active?<section className="panel stack"><h2>{active.title}</h2>
         {active.kind==='activity'?<CTA to={'/opportunities/'+active.id}>View activity</CTA>:active.kind==='organisation'?<p>{organisations.data?.find(org=>org.id===active.id)?.description||'Community organisation'}</p>:
         active.kind==='group'?<p>{groups.data?.find(group=>group.id===active.id)?.outstanding} outstanding items</p>:
@@ -329,7 +348,7 @@ export function Detail(){
   const [editing,setEditing]=useState(false);
   const need=result.data;
   const isReporter=owned.data?.some(request=>request.id===id);
-  return <><Heading title="Request details" back="/nearby"/><Status {...result}/>
+  return <><Heading title="Request details" back={profile?.organisationId?'/ngo/requests':'/nearby'}/><Status {...result}/>
     {need&&<div className="split"><PhotoPanel image={requestImage(need)} title={requestTitle(need)} sub={formatLocation(need.location)}/><div className="panel stack">
       <div className="line"><span className="pill">{need.urgent?'Urgent':need.items[0]?.category}</span><SaveRequest id={need.id}/></div>
       <p>{need.description}</p>
@@ -500,9 +519,10 @@ export function Track(){
 
 export function Contribution(){
   const {id}=useParams();
+  const {data:profile}=useProfile();
   const result=useRemote<Need>(id?'/requests/'+encodeURIComponent(id):null);
   const n=result.data;
-  return n?<PledgeForm key={n.id} need={n}/>:<><Heading title="Your contribution" back="/nearby"/><Status {...result}/></>;
+  return n?<PledgeForm key={n.id} need={n}/>:<><Heading title="Your contribution" back={profile?.organisationId?'/ngo/requests':'/nearby'}/><Status {...result}/></>;
 }
 
 function PledgeForm({need}:{need:Need}){
@@ -532,11 +552,12 @@ function PledgeForm({need}:{need:Need}){
 
 export function Commitment(){
   const {signedIn}=useLive();
+  const {data:profile}=useProfile();
   const result=useRemote<Allocation[]>(signedIn?'/allocations':null);
   const [params]=useSearchParams();
   const allocations=result.data?.filter(item=>item.mine||item.coordinator)||[];
   const current=allocations.find(item=>item.id===params.get('allocation'))||allocations[0];
-  return <><Heading title="My commitment" back="/volunteer"/><Status {...result}/>
+  return <><Heading title="My commitment" back={profile?.organisationId?'/ngo':'/volunteer'}/><Status {...result}/>
     {!signedIn&&<CTA to="/signin?next=%2Fcommitment">Sign in to see your commitments</CTA>}
     {current?<CommitmentPanel key={current.id} allocation={current}/>:result.data&&<p className="notice">You haven’t made a commitment yet.</p>}
     {allocations.filter(item=>item.id!==current?.id).map(item=><Row key={item.id} title={item.deliveryTime?formatTime(item.deliveryTime):'Pledged '+item.quantity+' '+(item.item?.name||'items').toLowerCase()} detail={item.status} to={'/commitment?allocation='+item.id}/>)}
@@ -565,35 +586,38 @@ function CommitmentPanel({allocation}:{allocation:Allocation}){
   </div></div>}</>;
 }
 
-export function Ngo(){
+export function Ngo({section}:{section:'Donations'|'Requests'|'Grouped Demand'}){
   const {signedIn}=useLive();
   const profile=useProfile();
   const organisation=profile.data?.organisationId;
   const orgResult=useRemote<{id:string;name:string}[]>(organisation?'/organisations':null);
   const name=orgResult.data?.find(org=>org.id===organisation)?.name||'Organisation';
-  const [tab,setTab]=useState('Donations');
-  useAssistantPageContext('/ngo?tab='+encodeURIComponent(tab));
-  const offers=useRemote<Offer[]>(organisation&&['Donations','Stock'].includes(tab)?'/offers':null);
-  const requests=useRemote<Need[]>(organisation&&tab==='Requests'?'/requests':null);
-  const groups=useRemote<DemandGroup[]>(organisation&&tab==='Grouped demand'?'/groups':null);
-  const stock=tab==='Stock';
-  const list=offers.data?.filter(offer=>stock?offer.organisationId===organisation&&offer.status==='collected':offer.delivery!=='personal'&&offer.status!=='collected'&&offer.status!=='delivered');
-  return <><Heading title="NGO dashboard" sub={organisation?name:undefined}/><Status {...profile}/>
+  useAssistantPageContext(section==='Donations'?'/ngo':section==='Requests'?'/ngo/requests':'/ngo/grouped-demand');
+  const offers=useRemote<Offer[]>(organisation&&section==='Donations'?'/offers':null);
+  const requests=useRemote<Need[]>(organisation&&section==='Requests'?'/requests':null);
+  const groups=useRemote<DemandGroup[]>(organisation&&section==='Grouped Demand'?'/groups':null);
+  const pickups=offers.data?.filter(offer=>offer.delivery!=='personal'&&offer.status!=='collected'&&offer.status!=='delivered');
+  const inventory=offers.data?.filter(offer=>offer.organisationId===organisation&&offer.status==='collected');
+  return <><Heading title={section} sub={organisation?name:undefined} back={false}/><Status {...profile}/>
     {!signedIn&&<CTA to="/signin?next=%2Fngo">Sign in with an organisation account</CTA>}
     {profile.data&&!organisation&&<p className="notice">This dashboard is available to organisation accounts.</p>}
     {organisation&&<><div className="ngo-hero"><div><span className="kicker">VERIFIED ORGANISATION</span><h2>{name}</h2><p>Community collections and deliveries</p></div><Art name="org"/></div>
-      <div className="toolbar"><Choices items={['Donations','Requests','Stock','Grouped demand']} value={tab} set={setTab}/><Link className="inline" to="/commitment">Active assistance</Link><Link className="inline" to="/opportunities/new">Publish an activity</Link><Link className="inline" to="/request">Publish an organisation need</Link></div>
+      {section==='Donations'&&<div className="toolbar"><Link className="inline" to="/commitment">Active assistance</Link></div>}
+      {section==='Requests'&&<div className="toolbar"><Link className="btn" to="/request">Publish an organisation need</Link><Link className="inline" to="/my-requests">My requests</Link></div>}
       <Status loading={offers.loading||requests.loading||groups.loading} error={offers.error||requests.error||groups.error||orgResult.error}/>
-      {tab==='Requests'?<div className="cards">{requests.data?.map(need=><LiveNeedCard key={need.id} need={need}/>)}</div>:
-        tab==='Grouped demand'?<div className="cards">{groups.data?.map(group=><article key={group.id} className="panel stack">
+      {section==='Requests'?<div className="cards">{requests.data?.map(need=><LiveNeedCard key={need.id} need={need}/>)}</div>:
+        section==='Grouped Demand'?<div className="cards">{groups.data?.map(group=><article key={group.id} className="panel stack">
           <h2>{group.category} · {group.area}</h2><p>{group.outstanding} available to pledge across {group.requestCount} requests within {group.radius} km.</p>
           {group.forecastMinimum!==null&&<p>Overnight forecast: {group.forecastMinimum}°C. <a href="https://open-meteo.com/">Weather by Open-Meteo</a></p>}
           {group.requestIds.map((id,index)=><Row key={id} title={'View request '+(index+1)} to={'/requests/'+id}/>)}
         </article>)}{groups.data?.length===0&&<p>No outstanding demand in this area.</p>}</div>:
-        <div className="panel stack"><h2>{stock?'Inventory':'Available for pickup'}</h2>
-          {list?.map(offer=><div className="line" key={offer.id}><Art name="pickup" className="thumb"/><Row title={offer.available+' '+offer.name.toLowerCase()} detail={offer.location.area+' · '+offer.status} to={(stock?'/distribution':'/pickup')+'?offer='+offer.id}/></div>)}
-          {list?.length===0&&<p>No {stock?'collected items':'pickup offers'} to show.</p>}
-        </div>}
+        <div className="split"><section className="panel stack"><h2>Available for pickup</h2>
+          {pickups?.map(offer=><div className="line" key={offer.id}><Art name="pickup" className="thumb"/><Row title={offer.available+' '+offer.name.toLowerCase()} detail={offer.location.area+' · '+offer.status} to={'/pickup?offer='+offer.id}/></div>)}
+          {pickups?.length===0&&<p>No pickup offers to show.</p>}
+        </section><section className="panel stack"><h2>Collected inventory</h2>
+          {inventory?.map(offer=><div className="line" key={offer.id}><Art name="pickup" className="thumb"/><Row title={offer.available+' '+offer.name.toLowerCase()} detail={offer.location.area+' · '+offer.status} to={'/distribution?offer='+offer.id}/></div>)}
+          {inventory?.length===0&&<p>No collected items to show.</p>}
+        </section></div>}
     </>}
   </>;
 }
@@ -622,12 +646,13 @@ export function Pickup(){
 }
 
 export function Distribution(){
+  const {data:profile}=useProfile();
   const [params]=useSearchParams();
   const id=params.get('offer');
   const offer=useRemote<Offer>(id?'/offers/'+encodeURIComponent(id):null);
   const matches=useRemote<Match[]>(id?'/offers/'+encodeURIComponent(id)+'/matches':null);
-  return <><Heading title="Plan distribution" back="/offer" sub={offer.data?offer.data.available+' '+offer.data.name+' available for allocation.':undefined}/>
-    {!id&&<CTA to="/donations/track">Choose a donation</CTA>}
+  return <><Heading title="Plan distribution" back={profile?.organisationId?'/ngo':'/offer'} sub={offer.data?offer.data.available+' '+offer.data.name+' available for allocation.':undefined}/>
+    {!id&&<CTA to={profile?.organisationId?'/ngo':'/donations/track'}>Choose a donation</CTA>}
     <Status loading={offer.loading||matches.loading} error={offer.error||matches.error}/>
     {offer.data&&matches.data&&<MatchPlan key={offer.data.id} offer={offer.data} matches={matches.data}/>}
   </>;

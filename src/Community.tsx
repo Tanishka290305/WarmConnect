@@ -9,6 +9,7 @@ import {LiveNeedCard,requestTitle,StateCityFields} from './live-ui';
 import {stateForCity} from './india-locations';
 import VoiceInput from './VoiceInput';
 import {certificatePdf,createCertificate} from './certificate';
+import {isNgoPage} from './ngo-navigation';
 
 function Composer({send,label}:{send:(v:string)=>void,label:string}){const [msg,set]=useState('');function submit(e:FormEvent){e.preventDefault();if(msg.trim()){send(msg.trim());set('')}}return <form className="composer" onSubmit={submit}><input aria-label={label} placeholder={label} value={msg} onChange={e=>set(e.target.value)}/><button className="circle" aria-label="Send message" disabled={!msg.trim()}><Send size={18}/></button></form>}
 export function Assistant(){
@@ -26,7 +27,7 @@ function AssistantConversation({page,organisation}:{page:string;organisation:boo
   const {signedIn}=useLive();
   const linkFor=(reply:AssistantReply)=>({
     request:['/request','Review request draft'],offer:['/donate','Review donation draft'],
-    nearby:['/nearby?category='+encodeURIComponent(reply.category),'Browse nearby needs'],
+    nearby:organisation?['/ngo/requests','Browse requests']:['/nearby?category='+encodeURIComponent(reply.category),'Browse nearby needs'],
     volunteer:['/opportunities','Find volunteer opportunities'],delivery:['/ai/update','Review delivery update'],
     answer:undefined,
   }[reply.intent]);
@@ -50,11 +51,13 @@ function AssistantConversation({page,organisation}:{page:string;organisation:boo
     <div role="log" aria-live="polite" className="stack assistant-history">
       {turns.map((turn,index)=>{
         const reply=turn.reply;
-        const link=reply&&linkFor(reply);
+        const suggestedLink=reply&&linkFor(reply);
+        const link=suggestedLink&&(!organisation||isNgoPage(suggestedLink[0]))?suggestedLink:undefined;
+        const sources=reply?.sources?.filter(source=>!organisation||isNgoPage(source.path));
         return <div className="stack" key={index}><div className="bubble out">{turn.question}</div>
           {reply&&<><div className="bubble assistant-answer">{reply.message}{reply.draft?.questions.map(item=><p key={item}>{item}</p>)}</div>
-          {reply.sources&&reply.sources.length>0&&<div className="assistant-sources"><small>Sources</small>
-            {reply.sources.map(source=><Link key={source.id} className="inline" to={source.path}>{source.title} ↗</Link>)}</div>}
+          {sources&&sources.length>0&&<div className="assistant-sources"><small>Sources</small>
+            {sources.map(source=><Link key={source.id} className="inline" to={source.path}>{source.title} ↗</Link>)}</div>}
           {link&&<Link to={link[0]} state={{assistant:reply,question:turn.question}} className="btn secondary">{link[1]}</Link>}</>}
         </div>;
       })}
@@ -277,9 +280,19 @@ export function Profile(){
   const {signedIn,syncSession,setDraft}=useLive();
   const go=useNavigate();
   const result=useProfile();
-  const requests=useRemote<Need[]>(signedIn?'/requests':null);
   const profile=result.data;
+  const action=useAction();
+  const requests=useRemote<Need[]>(signedIn&&!profile?.organisationId?'/requests':null);
   const [showSaved,setShowSaved]=useState(false);
+  if(signedIn&&profile?.organisationId)return <><Heading title="Profile" back={false}/><Status {...result}/><section className="panel narrow stack">
+    <div className="person"><Art name={profile.photoUrl||'profile'} alt="Profile photo"/><div><h2>{profile.name||'Organisation account'}</h2><p>{profile.city||profile.email}</p></div></div>
+    <ProfileEditor key={'details-'+profile.id} profile={profile}/>
+    <ProfilePhotoEditor key={'photo-'+profile.id} profile={profile}/>
+    <label>Language<select value={profile.preferences.language||'English'} disabled={action.pending} onChange={e=>void action.run('/profile','PATCH',{preferences:{language:e.target.value}})}>
+      <option>English</option><option>Hindi</option>
+    </select></label><Status error={action.error}/>
+    <button className="btn secondary" onClick={()=>{signOut();setDraft(null);syncSession();go('/signin',{replace:true})}}>Logout</button>
+  </section></>;
   return <><Heading title="Profile"/><Status {...result}/>
     <div className="split"><div className="panel stack">
       <div className="person"><Art name={profile?.photoUrl||'profile'} alt="Profile photo"/><div><h2>{profile?.name||'Guest'}</h2><p>{profile?.city||profile?.email||''}</p></div></div>
@@ -288,7 +301,6 @@ export function Profile(){
       {signedIn&&<button className="btn secondary" onClick={()=>{signOut();setDraft(null);syncSession();go('/signin',{replace:true})}}>Logout</button>}
     </div><div className="panel stack">
       {[['My requests','/my-requests'],['My donations','/donations/track'],['My commitments','/commitment']].map(([title,path])=><Row key={path} to={path} title={title}/>)}
-      {signedIn&&profile?.organisationId&&<Row title="NGO dashboard" to="/ngo"/>}
       <button className="inline" onClick={()=>setShowSaved(value=>!value)}>Saved requests ({profile?.saved.length||0})</button>
       {showSaved&&(!signedIn?<CTA to="/signin?next=%2Fprofile">Sign in to see saved requests</CTA>:
         profile?.saved.length?profile.saved.map(id=><Row key={id} to={'/requests/'+id} title={requests.data?.find(need=>need.id===id)?requestTitle(requests.data.find(need=>need.id===id)!):'View saved request'}/>):

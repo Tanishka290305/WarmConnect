@@ -1,13 +1,14 @@
 import {createContext,useContext,useRef,useState,type ReactNode} from 'react';
 import {Link} from 'react-router-dom';
 import {ArrowUpRight,ArrowLeft,Heart,Plus,Minus,Camera} from 'lucide-react';
+import {useProfile} from './live';
 
 export const Store=createContext<{notify:(msg:string)=>void}>({notify:()=>{}});
 export const useApp=()=>useContext(Store);
 export function Art({name,alt='',className=''}:{name:string,alt?:string,className?:string}){const photo=name.startsWith('data:')||name.startsWith('https://')||name.startsWith('/api/media/local/');return <img className={'art '+className} alt={alt} src={photo?name:'/assets/'+name+'.webp'} referrerPolicy="no-referrer"/>}
-export function Brand(){return <Link className="brand" to="/"><span><Heart size={22} fill="currentColor"/></span>WarmConnect</Link>}
+export function Brand({to='/'}:{to?:string}){return <Link className="brand" to={to}><span><Heart size={22} fill="currentColor"/></span>WarmConnect</Link>}
 export function CTA({to,children,secondary=false}:{to:string,children:ReactNode,secondary?:boolean}){return <Link className={'btn '+(secondary?'secondary':'')} to={to}>{children}<ArrowUpRight size={17}/></Link>}
-export function Heading({title,sub,back='/home'}:{title:string,sub?:string,back?:string}){return <div className="page-heading"><Link className="back" to={back}><ArrowLeft size={16}/> Back</Link><h1>{title}</h1>{sub&&<p>{sub}</p>}</div>}
+export function Heading({title,sub,back}:{title:string,sub?:string,back?:string|false}){const {data:profile}=useProfile();const destination=back??(profile?.organisationId?'/ngo':'/home');return <div className="page-heading">{destination&&<Link className="back" to={destination}><ArrowLeft size={16}/> Back</Link>}<h1>{title}</h1>{sub&&<p>{sub}</p>}</div>}
 export function Count({value,max=100,min=1,onChange}:{value:number,max?:number,min?:number,onChange:(n:number)=>void}){return <div className="counter"><button aria-label="Decrease quantity" disabled={value<=min} onClick={()=>onChange(value-1)}><Minus size={16}/></button><output>{value}</output><button aria-label="Increase quantity" disabled={value>=max} onClick={()=>onChange(value+1)}><Plus size={16}/></button></div>}
 export function Choices({items,value,set}:{items:string[],value:string,set:(v:string)=>void}){return <div className="choices">{items.map(x=><button key={x} aria-pressed={x===value} className={x===value?'chosen':''} onClick={()=>set(x)}>{x}</button>)}</div>}
 export function Progress({done,total}:{done:number,total:number}){return <div className="progress"><i style={{width:Math.min(100,100*done/total)+'%'}}/></div>}
@@ -32,7 +33,7 @@ async function resizePhoto(file:File):Promise<Blob>{
   }finally{image.close()}
 }
 
-export function PhotoInput({set,label='Add photo',disabled=false,cardDescription}:{set:(v:string)=>void;label?:string;disabled?:boolean;cardDescription?:string}){
+export function PhotoInput({set,label='Add photo',disabled=false,cardDescription,compact=false}:{set:(v:string)=>void;label?:string;disabled?:boolean;cardDescription?:string;compact?:boolean}){
   const {notify}=useApp();
   const input=useRef<HTMLInputElement>(null);
   const [preparing,setPreparing]=useState(false);
@@ -50,9 +51,9 @@ export function PhotoInput({set,label='Add photo',disabled=false,cardDescription
       set(data);
     }catch{notify('Could not read this photo. Choose another file.')}finally{setPreparing(false)}
   }}/>;
-  return cardDescription?<><button type="button" className="photo-card" aria-label={preparing?'Preparing photo…':label} disabled={disabled||preparing} onClick={()=>input.current?.click()}>
-    <span className="photo-card-icon"><Camera size={24}/></span>
-    <strong>{preparing?'Preparing photo…':label}</strong><small>{cardDescription}</small>
+  return cardDescription?<><button type="button" className={compact?'btn secondary photo-change-button':'photo-card'} aria-label={preparing?'Preparing photo…':label} disabled={disabled||preparing} onClick={()=>input.current?.click()}>
+    {compact?<Camera size={16}/>:<span className="photo-card-icon"><Camera size={24}/></span>}
+    <strong>{preparing?'Preparing photo…':label}</strong>{!compact&&<small>{cardDescription}</small>}
   </button>{fileInput}</>:<label className="upload">{label} {fileInput}</label>;
 }
 

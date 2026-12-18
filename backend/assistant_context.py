@@ -109,7 +109,7 @@ class Retrieval:
         accessible = [page for page in PAGES if page[0] not in NGO_TOPICS or self.org]
         current = [page for page in accessible if page[1] == self.path]
         if self.path.startswith(('/requests/', '/pledge/')):
-            current = [page for page in accessible if page[1] == '/nearby']
+            current = [page for page in accessible if page[1] == ('/ngo/requests' if self.org else '/nearby')]
         elif self.path.startswith('/chats/'):
             current = [page for page in accessible if page[1] == '/chats']
         elif self.path.startswith('/opportunities/') and self.path != '/opportunities/new':
@@ -326,7 +326,7 @@ class Retrieval:
         self.rows(activities, opportunity_summary, 'Organisation activity', lambda row: '/opportunities/' + row['id'], 3)
         groups = self.service.groups({})
         self.rows(groups, lambda row: compact(row, 'category area city outstanding requestCount forecastMinimum'),
-                  'Grouped demand', '/ngo', 3)
+                  'Grouped demand', '/ngo/grouped-demand', 3)
 
     def retrieve(self):
         self.guide()

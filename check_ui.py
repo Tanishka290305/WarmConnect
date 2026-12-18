@@ -26,7 +26,7 @@ def visit(page, route):
 def fixture(page, role):
     visit(page, '/signin')
     page.get_by_role('button', name=f'Continue as {role}', exact=True).click()
-    page.wait_for_url('**/home')
+    page.wait_for_url('**/ngo' if role == 'ngo' else '**/home')
 
 
 def mock_places(page):
@@ -44,6 +44,8 @@ def mock_places(page):
 
 def pick_location(page):
     mock_places(page)
+    expect(page.get_by_label('State', exact=True)).to_be_hidden()
+    page.get_by_text('Address (required)', exact=True).click()
     page.get_by_label('State', exact=True).select_option('Rajasthan')
     page.get_by_label('City', exact=True).select_option('Jaipur')
     page.get_by_role('button', name='Find city on map').click()
@@ -119,6 +121,7 @@ def verify_current_location(browser):
 
     page.route('**/photon.komoot.io/reverse?*', reverse)
     visit(page, '/request')
+    page.get_by_text('Address (required)', exact=True).click()
     button = page.get_by_role('button', name='Use my current location', exact=True)
     button.click()
     expect(page.get_by_label('State', exact=True)).to_have_value('Rajasthan')
@@ -178,6 +181,7 @@ def verify_delivery(browser):
     reporter.get_by_role('button', name='Review request').click()
     expect(reporter.get_by_text('Private browser fixture address, Jaipur, Rajasthan')).to_be_visible()
     reporter.get_by_role('link', name='Edit', exact=True).click()
+    reporter.get_by_text('Address (required)', exact=True).click()
     expect(reporter.get_by_label('Area / address', exact=True)).to_have_value('Private browser fixture address')
     expect(reporter.get_by_label('City', exact=True)).to_have_value('Jaipur')
     reporter.get_by_role('button', name='Review request').click()
@@ -231,34 +235,63 @@ def verify_delivery(browser):
     assert pdf.startswith(b'%PDF-1.4') and pdf.endswith(b'%%EOF')
 
 
+def verify_ngo_navigation(browser):
+    page = browser.new_page(viewport={'width': 1440, 'height': 900})
+    fixture(page, 'ngo')
+    pages = [('Donations', 'Donations'), ('Requests', 'Requests'), ('Profile', 'Profile'),
+             ('Chats', 'Chats'), ('AI Assistant', 'WarmConnect AI'),
+             ('Grouped Demand', 'Grouped Demand'), ('Community Impact', 'Community impact')]
+    navigation = page.get_by_role('navigation', name='Main navigation')
+    expect(navigation.get_by_role('link')).to_have_text([label for label, _ in pages])
+    for label, title in pages:
+        navigation.get_by_role('link', name=label, exact=True).click()
+        expect(page.get_by_role('heading', level=1, name=title, exact=True)).to_be_visible()
+    for hidden in ('/home', '/nearby', '/map', '/offer', '/donate', '/volunteer',
+                   '/notifications', '/rewards', '/certificate', '/settings', '/opportunities', '/opportunities/new'):
+        page.goto(BASE + hidden)
+        page.wait_for_url('**/ngo')
+        expect(page.get_by_role('heading', name='Donations', exact=True)).to_be_visible()
+    page.set_viewport_size({'width': 390, 'height': 844})
+    mobile = page.get_by_role('navigation', name='Mobile navigation')
+    expect(mobile.get_by_role('link')).to_have_text([label for label, _ in pages])
+    page.get_by_role('button', name='Toggle navigation').click()
+    expect(page.get_by_role('navigation', name='Menu navigation').get_by_role('link')).to_have_text([label for label, _ in pages])
+    page.get_by_role('button', name='Toggle navigation').click()
+    for label, title in pages:
+        mobile.get_by_role('link', name=label, exact=True).click()
+        expect(page.get_by_role('heading', level=1, name=title, exact=True)).to_be_visible()
+    page.close()
+
+
 def verify_volunteering(browser):
     org = browser.new_page()
     donor = browser.new_page()
     title = 'Local browser volunteer fixture ' + uuid4().hex[:12]
-    start = (datetime.now() + timedelta(days=1)).strftime('%Y-%m-%dT%H:%M')
-    end = (datetime.now() + timedelta(days=1, hours=2)).strftime('%Y-%m-%dT%H:%M')
+    start = (datetime.now().astimezone() + timedelta(days=1)).isoformat()
+    end = (datetime.now().astimezone() + timedelta(days=1, hours=2)).isoformat()
     fixture(org, 'ngo')
     visit(org, '/ngo')
-    org.get_by_role('button', name='Grouped demand').click()
+    org.get_by_role('navigation', name='Main navigation').get_by_role('link', name='Grouped Demand').click()
     expect(org.get_by_text('available to pledge across', exact=False).first).to_be_visible()
-    org.get_by_role('link', name='Publish an activity').click()
-    org.get_by_label('Activity title').fill(title)
-    org.get_by_label('Description', exact=True).fill('Collect winter supplies for local distribution.')
-    org.get_by_label('Area / address', exact=True).fill('Browser test locality')
-    org.get_by_label('State', exact=True).select_option('Rajasthan')
-    org.get_by_label('City', exact=True).select_option('Jaipur')
-    org.get_by_text('Enter coordinates or landmark', exact=True).click()
-    org.get_by_label('Latitude').fill('26.92')
-    org.get_by_label('Longitude').fill('75.80')
-    org.get_by_label('Starts at').fill(start)
-    org.get_by_label('Ends at').fill(end)
-    org.get_by_label('Public organisation contact').fill('volunteer@example.invalid')
-    org.get_by_role('button', name='Publish activity').click()
-    expect(org.get_by_role('heading', name=title)).to_be_visible()
+    activity = org.request.post(BASE + '/api/opportunities', headers={
+        'Authorization': 'Bearer local-ngo', 'Idempotency-Key': uuid4().hex,
+    }, data={'title': title, 'description': 'Collect winter supplies for local distribution.',
+             'category': 'Blankets', 'location': {'area': 'Browser test locality', 'city': 'Jaipur',
+             'state': 'Rajasthan', 'latitude': 26.92, 'longitude': 75.80}, 'startsAt': start,
+             'endsAt': end, 'volunteersRequired': 1, 'contact': 'volunteer@example.invalid'})
+    assert activity.status == 201, activity.text()
 
     fixture(donor, 'donor')
     visit(donor, '/volunteer')
-    donor.get_by_role('link', name='Organisation activities').click()
+    expect(donor.get_by_role('heading', name='Help in person')).to_be_visible()
+    expect(donor.get_by_label('Category').locator('option')).to_have_text([
+        'All categories', 'Blankets', 'Food', 'Clothes', 'Animal assistance', 'Medical assistance',
+    ])
+    expect(donor.get_by_role('button', name='Nearby', exact=True)).to_have_count(0)
+    expect(donor.get_by_role('button', name='My activity')).to_have_count(0)
+    expect(donor.get_by_role('checkbox', name='Items available to pledge')).to_have_count(0)
+    expect(donor.get_by_role('link', name='Organisation activities')).to_have_count(0)
+    visit(donor, '/opportunities')
     donor.get_by_role('link', name=title).click()
     donor.get_by_role('button', name='Express interest').click()
     expect(donor.get_by_role('button', name='Withdraw interest')).to_be_visible()
@@ -277,6 +310,7 @@ if __name__ == '__main__':
         verify_city_exploration(browser)
         verify_layouts(browser.new_page())
         verify_delivery(browser)
+        verify_ngo_navigation(browser)
         verify_volunteering(browser)
         browser.close()
     print('Passed desktop and mobile routes, partial delivery, chat, certificate, geographic grouping, volunteering, map and impact.')
