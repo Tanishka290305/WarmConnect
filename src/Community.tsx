@@ -1,9 +1,9 @@
 import {useState,useEffect,type FormEvent} from 'react';
 import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
 import {Heart,MapPin,Send,Trophy,Users,PawPrint,Package,Soup,Download,Share2,MessageCircle} from 'lucide-react';
-import {Art,Heading,CTA,Choices,Count,Progress,Row,useApp} from './shared';
+import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput,useApp} from './shared';
 
-import {api,formatTime,signOut,type Allocation,type AssistantReply,type ImpactData,type Need,type Preferences,type Profile as ProfileData} from './api';
+import {api,formatTime,message,signOut,uploadMedia,type Allocation,type AssistantReply,type ImpactData,type Need,type Preferences,type Profile as ProfileData} from './api';
 import {Status,useAction,useLive,useProfile,useRemote} from './live';
 import {LiveNeedCard,requestTitle,StateCityFields} from './live-ui';
 import {stateForCity} from './india-locations';
@@ -250,9 +250,10 @@ export function Profile(){
   const [showSaved,setShowSaved]=useState(false);
   return <><Heading title="Profile"/><Status {...result}/>
     <div className="split"><div className="panel stack">
-      <div className="person"><Art name="profile"/><div><h2>{profile?.name||'Guest'}</h2><p>{profile?.city||profile?.email||''}</p></div></div>
+      <div className="person"><Art name={profile?.photoUrl||'profile'} alt="Profile photo"/><div><h2>{profile?.name||'Guest'}</h2><p>{profile?.city||profile?.email||''}</p></div></div>
       {!signedIn&&<CTA to="/signin?next=%2Fprofile">Sign in</CTA>}
-      {profile&&<ProfileEditor key={profile.id} profile={profile}/>}
+      {profile&&<ProfilePhotoEditor key={'photo-'+profile.id} profile={profile}/>}
+      {profile&&<ProfileEditor key={'details-'+profile.id} profile={profile}/>}
       <Link className="points" to="/rewards"><Heart/> <b>My rewards</b> ?</Link><Row to="/settings" title="Settings"/><Row to="/notifications" title="Notifications"/>
       {signedIn&&<button className="btn secondary" onClick={()=>{signOut();setDraft(null);syncSession();go('/signin',{replace:true})}}>Logout</button>}
     </div><div className="panel stack">
@@ -263,6 +264,38 @@ export function Profile(){
         <p>You haven?t saved a request yet.</p>)}
     </div></div>
   </>;
+}
+
+function ProfilePhotoEditor({profile}:{profile:ProfileData}){
+  const action=useAction();
+  const [preview,setPreview]=useState('');
+  const [photoKey,setPhotoKey]=useState('');
+  const [uploading,setUploading]=useState(false);
+  const [error,setError]=useState('');
+  const pending=uploading||action.pending;
+
+  async function save(){
+    setUploading(true);
+    setError('');
+    try{
+      const key=photoKey||await uploadMedia('/media/photos/upload',await (await fetch(preview)).blob());
+      setPhotoKey(key);
+      if(await action.run('/profile','PATCH',{photoKey:key})){
+        setPreview('');
+        setPhotoKey('');
+      }
+    }catch(failure){setError(message(failure))}
+    finally{setUploading(false)}
+  }
+
+  return <div className="stack">
+    <PhotoInput label="Change profile photo" disabled={pending} set={value=>{setPreview(value);setPhotoKey('');setError('');action.setError('')}}/>
+    {preview&&<><Art name={preview} className="profile-photo-preview" alt="New profile photo preview"/>
+      <div className="line"><button className="btn secondary" disabled={pending} onClick={()=>void save()}>{pending?'Saving photo…':'Save photo'}</button>
+        <button className="inline" disabled={pending} onClick={()=>{setPreview('');setPhotoKey('');setError('');action.setError('')}}>Cancel</button></div></>}
+    {!preview&&profile.photoUrl&&<button className="inline" disabled={pending} onClick={()=>void action.run('/profile','PATCH',{photoKey:''})}>Remove profile photo</button>}
+    <Status error={error||action.error}/>
+  </div>;
 }
 
 function ProfileEditor({profile}:{profile:ProfileData}){

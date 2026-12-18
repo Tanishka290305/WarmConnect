@@ -7,6 +7,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from .domain import Problem, integer, text
+from . import local_media
 
 
 IMAGE_FORMATS = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp'}
@@ -48,6 +49,8 @@ def photo_upload(data, subject):
         raise Problem(400, 'Choose a JPEG, PNG or WebP image.')
     size = integer(data, 'size', maximum=PHOTO_MAX)
     key = f'photos/{subject}/{uuid4().hex}.{IMAGE_FORMATS[content]}'
+    if local_media.enabled():
+        return local_media.upload(key, content, size)
     url = s3().generate_presigned_url('put_object', Params={
         'Bucket': bucket(), 'Key': key, 'ContentType': content, 'ContentLength': size, 'IfNoneMatch': '*',
     }, ExpiresIn=300)
@@ -67,6 +70,9 @@ def verify_upload(key, subject, prefix, formats, maximum):
     extensions = '|'.join(formats.values())
     if not re.fullmatch(rf'{prefix}/{re.escape(subject)}/[a-f0-9]{{32}}\.({extensions})', key):
         raise Problem(400, 'Invalid upload reference.')
+    if prefix == 'photos' and local_media.enabled():
+        local_media.verify(key, formats, maximum, matches_photo_content)
+        return
     client, name = s3(), bucket()
     try:
         metadata = client.head_object(Bucket=name, Key=key)
@@ -86,6 +92,8 @@ def verify_upload(key, subject, prefix, formats, maximum):
 
 
 def photo_url(key):
+    if local_media.enabled():
+        return local_media.read_url(key)
     return s3().generate_presigned_url('get_object', Params={'Bucket': bucket(), 'Key': key}, ExpiresIn=300)
 
 

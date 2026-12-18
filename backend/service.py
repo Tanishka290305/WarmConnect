@@ -3,7 +3,7 @@ import json
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from .domain import (MAX_ITEMS, Problem, category, coordinates, distance, integer, location, public,
+from .domain import (MAX_ITEMS, Problem, category, coordinates, distance, integer, location, optional_timestamp, public,
                      public_description, public_location, record, request_status, text, timestamp)
 from .storage import WriteConflict, json_value
 from .insights import grouping, impact
@@ -96,7 +96,10 @@ class Community:
             except WriteConflict:
                 value = self.store.get('profile#' + owner) or value
         membership = self.store.get('membership#' + owner)
-        return {**public(value), 'organisationId': membership['organisationId'] if membership else None}
+        result = {**public(value, 'photoKey'), 'organisationId': membership['organisationId'] if membership else None}
+        if value.get('photoKey'):
+            result['photoUrl'] = media.photo_url(value['photoKey'])
+        return result
 
     def profile_record(self, owner):
         return record('profile', id=owner, name=self.user.get('name', ''), email=self.user.get('email', ''),
@@ -114,6 +117,13 @@ class Community:
             for name in ('name', 'state', 'city', 'phone'):
                 if name in data:
                     value[name] = text(data, name, 100, name == 'name')
+            if 'photoKey' in data:
+                photo = text(data, 'photoKey', 170, False)
+                if photo:
+                    media.verify_upload(photo, owner, 'photos', media.IMAGE_FORMATS, media.PHOTO_MAX)
+                    value['photoKey'] = photo
+                else:
+                    value.pop('photoKey', None)
             if 'preferences' in data:
                 preferences = data['preferences']
                 if not isinstance(preferences, dict):
@@ -133,7 +143,7 @@ class Community:
                     raise Problem(400, 'Specify whether to save this request.')
                 current = [item for item in value['saved'] if item != identifier]
                 value['saved'] = ([identifier] + current[:249]) if data['save'] else current
-            return [(value, old)], public(value)
+            return [(value, old)], public(value, 'photoKey')
 
         self.mutate('profile', token, data, prepare)
         return self.profile()
@@ -151,14 +161,16 @@ class Community:
             loc = location(data)
             request = record('request', reporterId=reporter, beneficiary=beneficiary,
                              description=text(data, 'description', 2000), location=loc,
-                             requiredBy=timestamp(data, 'requiredBy'), availability=text(data, 'availability', 250, False),
-                             contact=text(data, 'contact', 250, False), shelter=text(data, 'shelter', 250, False),
+                             requiredBy=optional_timestamp(data, 'requiredBy'), availability=text(data, 'availability', 250, False),
+                             contact=text(data, 'contact', 250), shelter=text(data, 'shelter', 250, False),
+                             additionalInfo=text(data, 'additionalInfo', 1000, False),
                              urgent=data.get('urgent') is True, organisationId=None,
                              beneficiaryCount=integer(data, 'beneficiaryCount') if data.get('beneficiaryCount') is not None else None)
             photo = text(data, 'photoKey', 170, False)
             if photo:
                 media.verify_upload(photo, reporter, 'photos', media.IMAGE_FORMATS, media.PHOTO_MAX)
                 request['photoKey'] = photo
+                request['photoPublic'] = data.get('photoPublic') is True
             items = []
             for line in lines:
                 total = integer(line, 'quantity')
@@ -182,8 +194,10 @@ class Community:
 
     def request_view(self, request, items=None, include_weather=False):
         values = items if items is not None else [self.require('item', identifier) for identifier in request['itemIds']]
-        value = public(request, 'itemIds', 'contact', 'availability', 'reporterId', 'location', 'photoKey')
+        value = public(request, 'itemIds', 'contact', 'availability', 'reporterId', 'location', 'photoKey', 'photoPublic')
         value['hasPhoto'] = bool(request.get('photoKey'))
+        if request.get('photoKey') and (request.get('photoPublic') or request['reporterId'] == self.user.get('sub')):
+            value['photoUrl'] = media.photo_url(request['photoKey'])
         value['location'] = public_location(request['location'])
         forecast = self.weather.read(value['location'], fetch=include_weather) if include_weather else None
         value['priority'] = priority(request, forecast) if include_weather else request.get('priority', priority(request, None))
@@ -191,6 +205,8 @@ class Community:
             value['weather'] = forecast
         value['description'] = public_description(request['description'],
                                                   (request['contact'], request['location']['address']))
+        value['additionalInfo'] = public_description(request.get('additionalInfo', ''),
+                                                     (request['contact'], request['location']['address']))
         value['mine'] = request['reporterId'] == self.user.get('sub')
         value['items'] = [{**public(item), 'status': request_status(item)} for item in values]
         value['fulfilled'] = all(item['status'] == 'fulfilled' for item in value['items'])
@@ -242,7 +258,8 @@ class Community:
             if query.get('outstanding') == 'true' and not any(item['outstanding'] for item in value['items']):
                 continue
             result.append({**value, 'distance': round(km, 1) if km is not None else None})
-        return sorted(result, key=lambda row: (row['distance'] or 0, priorities[row['priority']], row['requiredBy']))[:150]
+        return sorted(result, key=lambda row: (row['distance'] or 0, priorities[row['priority']],
+                                               not row.get('requiredBy'), row.get('requiredBy') or row['createdAt']))[:150]
 
     def edit_request(self, identifier, data, token):
         owner = self.user_id()
@@ -252,13 +269,17 @@ class Community:
             if old['reporterId'] != owner:
                 raise Problem(403, 'Only the reporter can edit this request.')
             value = old.copy()
-            for name, length in [('description', 2000), ('availability', 250), ('contact', 250), ('shelter', 250)]:
+            for name, length in [('description', 2000), ('availability', 250), ('contact', 250), ('shelter', 250), ('additionalInfo', 1000)]:
                 if name in data:
-                    value[name] = text(data, name, length, name == 'description')
+                    value[name] = text(data, name, length, name in {'description', 'contact'})
             if 'requiredBy' in data:
-                value['requiredBy'] = timestamp(data, 'requiredBy')
+                value['requiredBy'] = optional_timestamp(data, 'requiredBy')
+            if 'beneficiaryCount' in data:
+                value['beneficiaryCount'] = integer(data, 'beneficiaryCount') if data['beneficiaryCount'] is not None else None
             if 'urgent' in data:
                 value['urgent'] = data['urgent'] is True
+            if {'requiredBy', 'urgent', 'shelter'} & data.keys():
+                value['priority'] = priority(value, self.weather.read(public_location(value['location'])))
             changes = [(value, old)]
             if 'itemId' in data:
                 item = self.require('item', text(data, 'itemId', 64))
@@ -378,9 +399,10 @@ class Community:
     def compatible(offer, item, request):
         now = datetime.now(timezone.utc).isoformat()
         collected = offer['delivery'] != 'personal' and offer['status'] == 'collected'
-        if offer['category'] != item['category'] or request['requiredBy'] < now:
+        deadline = request.get('requiredBy')
+        if offer['category'] != item['category'] or (deadline and deadline < now):
             return False
-        if not collected and (offer['availableUntil'] < now or offer['availableFrom'] > request['requiredBy']):
+        if not collected and (offer['availableUntil'] < now or (deadline and offer['availableFrom'] > deadline)):
             return False
         if offer['location']['city'].casefold() != request['location']['city'].casefold():
             return False
@@ -505,7 +527,7 @@ class Community:
                 if quantity > line['outstanding']:
                     raise Problem(409, 'Fewer items are available to pledge. Review the updated quantity.',
                                   itemId=identifier, outstanding=line['outstanding'])
-                if delivery_time > request['requiredBy']:
+                if request.get('requiredBy') and delivery_time > request['requiredBy']:
                     raise Problem(400, 'Choose a delivery time before the request deadline.')
                 if offer and not self.compatible(offer, line, request):
                     raise Problem(409, 'The offer is incompatible with this request.')

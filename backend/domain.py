@@ -53,6 +53,13 @@ def timestamp(data, name):
     return value.astimezone(timezone.utc).isoformat()
 
 
+def optional_timestamp(data, name):
+    value = data.get(name)
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    return timestamp(data, name)
+
+
 def coordinates(data):
     values = []
     for name, limit in [('latitude', 90), ('longitude', 180)]:

@@ -12,7 +12,7 @@ export function requestTitle(need: Need) {
 }
 
 export function requestImage(need: Need) {
-  return need.beneficiary === 'Animal' ? 'dogs' : 'blankets';
+  return need.photoUrl || (need.beneficiary === 'Animal' ? 'dogs' : 'blankets');
 }
 
 export function SaveRequest({id, className}: {id: string; className?: string}) {
@@ -150,7 +150,7 @@ export function ResourceFields<T extends Resource>({value, set, label, categoryL
   </>;
 }
 
-export function localInputTime(iso?: string) {
+export function localInputTime(iso?: string | null) {
   if (!iso) return '';
   const date = new Date(iso);
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);

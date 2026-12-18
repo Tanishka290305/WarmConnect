@@ -23,11 +23,13 @@ export type Item = {
 
 export type Need = {
   hasPhoto?: boolean;
+  photoUrl?: string;
   id: string;
   description: string;
   beneficiary: string;
-  beneficiaryCount?: number;
-  requiredBy: string;
+  beneficiaryCount?: number | null;
+  requiredBy?: string | null;
+  additionalInfo?: string;
   location: Location;
   urgent: boolean;
   priority?: 'urgent' | 'high' | 'normal';
@@ -111,15 +113,16 @@ export type Resource = {category: string; name: string; quantity: number; specif
 export type OfferResource = Resource & {condition: 'New' | 'Gently used'};
 export type RequestInput = {
   photoKey?: string;
+  photoPublic?: boolean;
   beneficiary: string;
   description: string;
-  requiredBy: string;
+  requiredBy?: string | null;
   availability?: string;
   urgent: boolean;
   location: Location;
   contact: string;
-  shelter: string;
-  beneficiaryCount?: number;
+  additionalInfo?: string;
+  beneficiaryCount?: number | null;
   items: Resource[];
 };
 
@@ -176,7 +179,7 @@ export type Allocation = {
 };
 
 export type Preferences = {language: string; radius: string; voice: string; nearby: boolean; messages: boolean; rewards: boolean};
-export type Profile = {id: string; name: string; email: string; phone: string; city: string; state?: string; preferences: Partial<Preferences>; saved: string[]; organisationId: string | null};
+export type Profile = {id: string; name: string; email: string; phone: string; city: string; state?: string; photoUrl?: string; preferences: Partial<Preferences>; saved: string[]; organisationId: string | null};
 
 const apiOrigin = (import.meta.env.VITE_WARMCONNECT_API_URL || '/api').replace(/\/$/, '');
 const cognitoDomain = (import.meta.env.VITE_COGNITO_DOMAIN || '').replace(/\/$/, '');

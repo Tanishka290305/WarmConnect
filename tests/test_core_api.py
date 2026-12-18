@@ -1,5 +1,6 @@
 """P0 HTTP integration tests. Run against a dedicated DynamoDB Local-backed fixture server."""
 import json
+import base64
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -37,27 +38,80 @@ def call(method, path, user='', data=None, key=None):
 
 @unittest.skipUnless(API, 'Set WARMCONNECT_TEST_API to a dedicated fixture server URL.')
 class CoreAPI(unittest.TestCase):
+    def test_uploaded_request_and_profile_photos(self):
+        image = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9ZkAAAAASUVORK5CYII=')
+        status, upload = call('POST', '/media/photos/upload', 'reporter', {'contentType': 'image/png', 'size': len(image)})
+        self.assertEqual(status, 201, upload)
+        with urlopen(Request(API + upload['url'], data=image, headers=upload['headers'], method='PUT'), timeout=10) as result:
+            self.assertEqual(result.status, 200)
+        body = {'beneficiary': 'Someone else', 'description': 'Photo test ' + uuid4().hex,
+                'location': LOC, 'requiredBy': when(48), 'contact': 'reporter@example.invalid',
+                'items': [{'category': 'Blankets', 'name': 'Blanket', 'quantity': 1}],
+                'photoKey': upload['key'], 'photoPublic': True}
+        status, posted = call('POST', '/requests', 'reporter', body)
+        self.assertEqual(status, 201, posted)
+        status, guest = call('GET', '/requests/' + posted['id'])
+        self.assertEqual(status, 200, guest)
+        with urlopen(API + guest['photoUrl'], timeout=10) as result:
+            self.assertEqual(result.read(), image)
+        self.assertNotIn('contact', guest)
+        self.assertNotIn('photoKey', guest)
+        self.assertEqual(call('PATCH', '/profile', 'donor', {'photoKey': upload['key']})[0], 400)
+        status, profile = call('PATCH', '/profile', 'reporter', {'photoKey': upload['key']})
+        self.assertEqual(status, 200, profile)
+        persisted = call('GET', '/profile', 'reporter')[1]
+        with urlopen(API + persisted['photoUrl'], timeout=10) as result:
+            self.assertEqual(result.read(), image)
+        self.assertNotIn('photoKey', persisted)
+        self.assertNotIn('photoUrl', call('PATCH', '/profile', 'reporter', {'photoKey': ''})[1])
+
     def test_request_without_availability_and_unlimited_radius(self):
         city = 'Radius test ' + uuid4().hex[:10]
         location = {**LOC, 'area': city, 'city': city, 'state': 'Rajasthan'}
         data = {'beneficiary': 'Someone else', 'description': 'Need winter supplies',
-                'location': location, 'requiredBy': when(48),
+                'location': location,
                 'items': [{'category': 'Blankets', 'name': 'Blanket', 'quantity': 1}]}
+        self.assertEqual(call('POST', '/requests', 'reporter', data)[0], 400)
+        data['contact'] = 'reporter@example.invalid'
         status, posted = call('POST', '/requests', 'reporter', data)
         self.assertEqual(status, 201, posted)
         self.assertEqual(posted['location']['state'], 'Rajasthan')
         self.assertNotIn('address', posted['location'])
+        self.assertIsNone(posted['requiredBy'])
+        self.assertIsNone(posted['beneficiaryCount'])
         query = '?' + urlencode({'city': city, 'latitude': 19.08, 'longitude': 72.88})
         self.assertEqual(call('GET', '/requests/nearby' + query + '&radius=5')[1], [])
         status, nearby = call('GET', '/requests/nearby' + query + '&radius=all')
         self.assertEqual(status, 200, nearby)
         self.assertEqual([row['id'] for row in nearby], [posted['id']])
         self.assertGreater(nearby[0]['distance'], 100)
+        path = '/requests/' + posted['id']
+        status, updated = call('PATCH', path, 'reporter', {'requiredBy': when(24), 'beneficiaryCount': 3,
+                                                            'additionalInfo': 'Three blankets would help. Contact reporter@example.invalid.'})
+        self.assertEqual(status, 200, updated)
+        self.assertEqual(updated['beneficiaryCount'], 3)
+        self.assertIn('Three blankets', updated['additionalInfo'])
+        self.assertNotIn('reporter@example.invalid', updated['additionalInfo'])
+        status, cleared = call('PATCH', path, 'reporter', {'requiredBy': None, 'beneficiaryCount': None})
+        self.assertEqual(status, 200, cleared)
+        self.assertIsNone(cleared['requiredBy'])
+        self.assertIsNone(cleared['beneficiaryCount'])
+        status, offered = call('POST', '/offers', 'donor', {'items': [{'category': 'Blankets', 'name': 'Blanket', 'quantity': 1, 'condition': 'New'}],
+                                                            'location': location, 'availableFrom': when(96), 'availableUntil': when(144), 'delivery': 'personal'})
+        self.assertEqual(status, 201, offered)
+        offer_id = offered['offers'][0]['id']
+        status, matches = call('GET', '/offers/' + offer_id + '/matches', 'donor')
+        self.assertEqual(status, 200, matches)
+        self.assertIn(posted['items'][0]['id'], [match['itemId'] for match in matches])
+        status, pledge = call('POST', '/allocations', 'donor', {'itemId': posted['items'][0]['id'], 'offerId': offer_id,
+                                                               'quantity': 1, 'deliveryTime': when(120)})
+        self.assertEqual(status, 201, pledge)
 
     def test_p1_grouping_impact_and_volunteer_interest(self):
         city = 'Grouping test ' + uuid4().hex[:10]
         request_body = {'beneficiary': 'Someone else', 'description': 'Local group test',
                         'location': {**LOC, 'city': city}, 'requiredBy': when(48), 'availability': 'Evenings',
+                        'contact': 'reporter@example.invalid',
                         'beneficiaryCount': 2, 'items': [{'category': 'Blankets', 'name': 'Blanket', 'quantity': 2}]}
         code, first = call('POST', '/requests', 'reporter', request_body)
         self.assertEqual(code, 201, first)
@@ -219,6 +273,7 @@ class CoreAPI(unittest.TestCase):
         location = {**LOC, 'city': 'Food matching test ' + uuid4().hex[:10]}
         data = {'beneficiary': 'Someone else', 'description': 'Food request for allocation test',
                 'location': location, 'requiredBy': when(24), 'availability': 'Evenings',
+                'contact': 'reporter@example.invalid',
                 'items': [{'category': 'Food', 'name': 'Food', 'quantity': 6},
                           {'category': 'Food', 'name': 'Rice', 'quantity': 2},
                           {'category': 'Food', 'name': 'Food', 'quantity': 2, 'specifications': 'Vegetarian'}]}

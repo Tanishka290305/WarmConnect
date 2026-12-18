@@ -11,13 +11,37 @@ import LazyMap from './LazyMap';
 import VoiceInput from './VoiceInput';
 
 function PhotoPanel({image,title,sub}:{image:string,title:string,sub?:string}){
-  return <aside className="photo-panel">{image.startsWith('https://')?<img className="art" src={image} alt="Private attachment" referrerPolicy="no-referrer"/>:<Art name={image}/>}<div><h2>{title}</h2>{sub&&<p>{sub}</p>}</div></aside>;
+  return <aside className="photo-panel"><Art name={image} alt={title}/><div><h2>{title}</h2>{sub&&<p>{sub}</p>}</div></aside>;
 }
 
 type Extraction={summary:string;questions:string[];beneficiary?:string;locationHint?:string;items:(Omit<Resource,'quantity'>&{quantity:number|null})[]};
 const beneficiaryTypes=['Myself','My family','Someone else','Animal','Organisation or community'];
 const requestResource:Resource={category:'Blankets',name:'Blankets',quantity:1};
 const offerResource:OfferResource={category:'Clothes',name:'',quantity:1,condition:'Gently used'};
+
+type OptionalRequestDetails={requiredBy:string;beneficiaryCount:string;additionalInfo:string};
+
+function optionalRequestDetails(request?:RequestInput|Need|null):OptionalRequestDetails{
+  return {requiredBy:localInputTime(request?.requiredBy),beneficiaryCount:request?.beneficiaryCount?.toString()||'',additionalInfo:request?.additionalInfo||''};
+}
+
+function checkedOptionalDetails(details:OptionalRequestDetails){
+  const count=details.beneficiaryCount?Number(details.beneficiaryCount):null;
+  if(count!==null&&(!Number.isInteger(count)||count<1||count>10000))throw new Error('Enter a valid number of beneficiaries.');
+  return {requiredBy:details.requiredBy?toIso(details.requiredBy,'required-by time'):null,beneficiaryCount:count,additionalInfo:details.additionalInfo.trim()};
+}
+
+function OptionalRequestFields({value,set}:{value:OptionalRequestDetails;set:(value:OptionalRequestDetails)=>void}){
+  const [expanded,setExpanded]=useState(Boolean(value.requiredBy||value.beneficiaryCount||value.additionalInfo));
+  return <details className="optional-details" open={expanded} onToggle={event=>setExpanded(event.currentTarget.open)}>
+    <summary>Optional details</summary>
+    <div className="stack">
+      <label>Required by<input type="datetime-local" value={value.requiredBy} onChange={e=>set({...value,requiredBy:e.target.value})}/></label>
+      <label>Number of beneficiaries<input type="number" min={1} max={10000} value={value.beneficiaryCount} onChange={e=>set({...value,beneficiaryCount:e.target.value})}/></label>
+      <label>Any other information<textarea maxLength={1000} value={value.additionalInfo} onChange={e=>set({...value,additionalInfo:e.target.value})}/></label>
+    </div>
+  </details>;
+}
 
 export function RequestForm(){
   const {draft,setDraft}=useLive();
@@ -36,10 +60,8 @@ export function RequestForm(){
   const [loc,setLoc]=useState<LocationDraft>(editing?{...editing.location,address:editing.location.address||editing.location.area,state:editing.location.state||stateForCity(editing.location.city),latitude:String(editing.location.latitude),longitude:String(editing.location.longitude)}:{...blankLocation,address:assistant?.locationHint||'',city:profile?.city || '',state:profile?.state||stateForCity(profile?.city)});
   const [desc,setDesc]=useState(editing?.description || assistant?.summary || '');
   const [urg,setUrg]=useState(editing?.urgent || false);
-  const [requiredBy,setRequiredBy]=useState(localInputTime(editing?.requiredBy));
-  const [contact,setContact]=useState(editing?.contact || '');
-  const [shelter,setShelter]=useState(editing?.shelter || '');
-  const [beneficiaryCount,setBeneficiaryCount]=useState(editing?.beneficiaryCount?.toString() || '');
+  const [optional,setOptional]=useState(()=>optionalRequestDetails(editing));
+  const [contact,setContact]=useState(editing?.contact || profile?.phone || '');
   const [photo,setPhoto]=useState<string>(editing?state?.photo||'':'');
   const [ai,setAI]=useState<Extraction|undefined>(assistant||undefined);
   const [error,setError]=useState('');
@@ -48,11 +70,10 @@ export function RequestForm(){
   function review(){
     try {
       if(!desc.trim())throw new Error('Describe the need before reviewing.');
+      if(!contact.trim())throw new Error('Enter a private contact for coordination before reviewing.');
       if(items.some(item=>!item.name.trim()||item.quantity<1))throw new Error('Enter a name and positive quantity for each item.');
-      const count=beneficiaryCount?Number(beneficiaryCount):undefined;
-      if(count!==undefined&&(!Number.isInteger(count)||count<1||count>10000))throw new Error('Enter a valid number of beneficiaries.');
       const body:RequestInput={beneficiary:who,items,description:desc,urgent:urg,
-        location:validLocation(loc),requiredBy:toIso(requiredBy,'required-by time'),contact,shelter,beneficiaryCount:count};
+        location:validLocation(loc),contact,...checkedOptionalDetails(optional)};
       if(!extraction.requireSignIn())return;
       setDraft(body);
       go('/review',{state:{photo}});
@@ -72,7 +93,7 @@ export function RequestForm(){
   }
 
   return <><Heading title="Request help" sub="Get help for yourself, your family, or someone in your community."/>
-    <div className="split"><PhotoPanel image="family" title="Winter essentials"/><section className="panel stack">
+    <div className="split"><PhotoPanel image={photo||'family'} title="Winter essentials"/><section className="panel stack">
       <h3>Who needs help?</h3><Choices items={beneficiaryTypes} value={who} set={setWho}/>
       <label>Describe the need<textarea maxLength={2000} value={desc} placeholder="What would help, and where?" onChange={e=>setDesc(e.target.value)}/></label>
       <VoiceInput onText={value=>setDesc(value.slice(0,2000))}/>
@@ -85,10 +106,8 @@ export function RequestForm(){
       </section>)}
       <button className="inline" disabled={items.length>=15} onClick={()=>setItems(current=>[...current,requestResource])}>Add another item</button>
       <LocationFields value={loc} set={setLoc}/>
-      <label>Required by<input type="datetime-local" value={requiredBy} onChange={e=>setRequiredBy(e.target.value)}/></label>
-      <label>Number of beneficiaries (if known)<input type="number" min={1} max={10000} value={beneficiaryCount} onChange={e=>setBeneficiaryCount(e.target.value)}/></label>
-      <label>Current shelter condition (optional)<input maxLength={250} value={shelter} onChange={e=>setShelter(e.target.value)}/></label>
-      <label>Private contact for coordination (optional)<input maxLength={250} value={contact} onChange={e=>setContact(e.target.value)}/></label>
+      <OptionalRequestFields value={optional} set={setOptional}/>
+      <label>Private contact for coordination (required)<input required maxLength={250} placeholder="Phone number or email" value={contact} onChange={e=>setContact(e.target.value)}/></label>
       <label className="check"><input type="checkbox" checked={urg} onChange={e=>setUrg(e.target.checked)}/> Urgent request</label>
       {items.some(item=>['Medical assistance','Animal assistance'].includes(item.category))&&<p className="notice">Seek appropriate professional care for medical needs or injured animals.</p>}
       <PhotoInput set={setPhoto}/>{photo&&<><Art className="thumb" name={photo}/><button className="inline" onClick={()=>setPhoto('')}>Remove photo</button></>}
@@ -108,14 +127,17 @@ export function Review(){
   if(!draft)return <><Heading title="Review request" back="/request"/><p className="notice">Start a request to review it here.</p><CTA to="/request">Request help</CTA></>;
   const d=draft;
   const back='/request';
-  const facts:Record<string,string>={Beneficiary:d.beneficiary,Location:formatLocation(d.location,true),Urgency:d.urgent?'High':'Normal','Required by':formatTime(d.requiredBy)};
+  const facts:Record<string,string>={Beneficiary:d.beneficiary,Location:formatLocation(d.location,true),Urgency:d.urgent?'High':'Normal','Private contact':d.contact};
+  if(d.requiredBy)facts['Required by']=formatTime(d.requiredBy);
+  if(d.beneficiaryCount)facts['Number of beneficiaries']=String(d.beneficiaryCount);
+  if(d.additionalInfo)facts['Any other information']=d.additionalInfo;
   async function post(){
     setPending(true);
     setError('');
     try{
       const key=photo&&(photoKey||await uploadMedia('/media/photos/upload',await (await fetch(photo)).blob()));
       if(key&&key!==photoKey)setPhotoKey(key);
-      const posted=await action.run<Need>('/requests','POST',{...d,photoKey:key||undefined});
+      const posted=await action.run<Need>('/requests','POST',{...d,photoKey:key||undefined,photoPublic:Boolean(key)});
       if(posted){setDraft(null);go('/requests/'+posted.id)}
     }catch(failure){setError(message(failure))}
     finally{setPending(false)}
@@ -124,7 +146,7 @@ export function Review(){
     <div className="line"><h2>Request summary</h2><Link className="inline" state={{photo}} to={back+'?edit'}>Edit</Link></div>
     {Object.entries(facts).map(([label,value])=><div className="fact" key={label}><b>{label}</b>{value}</div>)}
     {d.items.map((item,index)=><div className="fact" key={index}><b>{item.name}</b>{item.quantity}</div>)}
-    <p className="notice">The state and city are public. Photos and addresses are available to authorised participants.</p><Status error={error||action.error}/>
+    <p className="notice">The state and city are public. Any uploaded photo appears on the request listing. Addresses and coordination contacts are shared with authorised participants.</p><Status error={error||action.error}/>
     <button className="btn" disabled={pending||action.pending} onClick={()=>void post()}>Post request <ArrowRight size={17}/></button>
   </section></div></>;
 }
@@ -191,7 +213,10 @@ export function Detail(){
   return <><Heading title="Request details" back="/nearby"/><Status {...result}/>
     {need&&<div className="split"><PhotoPanel image={requestImage(need)} title={requestTitle(need)} sub={formatLocation(need.location)}/><div className="panel stack">
       <div className="line"><span className="pill">{need.urgent?'Urgent':need.items[0]?.category}</span><SaveRequest id={need.id}/></div>
-      <h2>{requestTitle(need)}</h2><p>{need.description}</p><p>Required by {formatTime(need.requiredBy)}</p>
+      <h2>{requestTitle(need)}</h2><p>{need.description}</p>
+      {need.requiredBy&&<p>Required by {formatTime(need.requiredBy)}</p>}
+      {need.beneficiaryCount!=null&&<div className="fact"><b>Number of beneficiaries</b>{need.beneficiaryCount}</div>}
+      {need.additionalInfo&&<div className="stack"><b>Any other information</b><p>{need.additionalInfo}</p></div>}
       {need.weather&&<div className="notice">Suggested priority: {need.priority}. Overnight forecast: {need.weather.forecastMinimum}°C. <a href="https://open-meteo.com/">Weather by Open-Meteo</a></div>}
       {need.items.map(item=><div className="stack" key={item.id}><b>{item.name}</b>
         <Progress done={item.delivered} total={item.total}/>
@@ -210,7 +235,7 @@ export function Detail(){
 
 function EditRequest({need,close}:{need:Need;close:()=>void}){
   const [description,setDescription]=useState(need.description);
-  const [requiredBy,setRequiredBy]=useState(localInputTime(need.requiredBy));
+  const [optional,setOptional]=useState(()=>optionalRequestDetails(need));
   const [urgent,setUrgent]=useState(need.urgent);
   const [itemId,setItemId]=useState(need.items[0]?.id);
   const [quantities,setQuantities]=useState<Record<string,number>>({});
@@ -220,14 +245,14 @@ function EditRequest({need,close}:{need:Need;close:()=>void}){
   const quantity=item?quantities[item.id]??item.total:0;
   return <form className="stack" onSubmit={async e=>{
     e.preventDefault();
-    let timestamp:string;
-    try{timestamp=toIso(requiredBy,'required-by time')}catch(failure){setError(message(failure));return}
-    const edited=await action.run('/requests/'+need.id,'PATCH',{description,requiredBy:timestamp,urgent,
-      ...(item&&quantity!==item.total?{itemId:item.id,quantity}:{})});
-    if(edited)close();
+    try{
+      const edited=await action.run('/requests/'+need.id,'PATCH',{description,...checkedOptionalDetails(optional),urgent,
+        ...(item&&quantity!==item.total?{itemId:item.id,quantity}:{})});
+      if(edited)close();
+    }catch(failure){setError(message(failure))}
   }}>
     <label>Description<textarea required maxLength={2000} value={description} onChange={e=>setDescription(e.target.value)}/></label>
-    <label>Required by<input type="datetime-local" required value={requiredBy} onChange={e=>setRequiredBy(e.target.value)}/></label>
+    <OptionalRequestFields value={optional} set={setOptional}/>
     <label className="check"><input type="checkbox" checked={urgent} onChange={e=>setUrgent(e.target.checked)}/> Urgent request</label>
     {item&&<>
       {need.items.length>1&&<label>Resource<select value={item.id} onChange={e=>{setQuantities({});setItemId(e.target.value)}}>

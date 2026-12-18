@@ -2,6 +2,7 @@ node_modules/
 dist/
 .aws-sam/
 .venv/
+.local-media/
 __pycache__/
 *.tsbuildinfo
 .env

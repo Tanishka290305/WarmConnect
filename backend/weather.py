@@ -103,5 +103,6 @@ def exposure(request, weather):
 def priority(request, weather):
     if request['urgent']:
         return 'urgent'
-    soon = datetime.fromisoformat(request['requiredBy']) <= datetime.now(UTC) + timedelta(hours=12)
+    deadline = request.get('requiredBy')
+    soon = bool(deadline and datetime.fromisoformat(deadline) <= datetime.now(UTC) + timedelta(hours=12))
     return 'high' if soon or exposure(request, weather) >= .5 else 'normal'

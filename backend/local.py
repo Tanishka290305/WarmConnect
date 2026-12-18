@@ -2,13 +2,15 @@
 import argparse
 import os
 from http import HTTPStatus
+from pathlib import Path
 from socketserver import ThreadingMixIn
 from urllib.parse import parse_qsl, urlsplit
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 from .ai import handle_ai
-from .domain import coordinates, record
+from .domain import Problem, coordinates, record
 from .http import BODY_LIMIT, handle_core, response, store
+from . import local_media, media
 from .storage import WriteConflict
 
 
@@ -38,6 +40,18 @@ def app(environ, start):
     length = int(environ.get('CONTENT_LENGTH') or 0)
     token = environ.get('HTTP_AUTHORIZATION', '').removeprefix('Bearer ')
     user = FIXTURES.get(token, {}) if os.environ.get('WARMCONNECT_LOCAL_FIXTURES') == '1' else {}
+    if path.startswith('/media/local/') and local_media.enabled() and method != 'OPTIONS':
+        try:
+            status, headers, payload = local_media.serve(path, method, environ.get('CONTENT_TYPE', ''),
+                                                        length, environ['wsgi.input'], media.matches_photo_content)
+            headers['content-length'] = str(len(payload))
+            start(f'{status} {HTTPStatus(status).phrase}', list(headers.items()))
+            return [payload]
+        except Problem as exc:
+            result = response(exc.status, exc.body)
+            payload = result['body'].encode('utf-8')
+            start(f'{exc.status} {HTTPStatus(exc.status).phrase}', list(result['headers'].items()))
+            return [payload]
     if length > BODY_LIMIT:
         result = response(413, {'message': 'The request body is too large.'})
     elif method == 'OPTIONS':
@@ -92,6 +106,7 @@ def main():
     os.environ.pop('WARMCONNECT_BEDROCK_MODEL_ID', None)
     database = store()
     database.create_local_table()
+    os.environ.setdefault('WARMCONNECT_LOCAL_MEDIA_DIR', str(Path.cwd() / '.local-media' / database.table))
     if options.fixtures:
         seed_local_organisation(database)
     with make_server('127.0.0.1', options.port, app, LocalServer, LocalRequestHandler) as server:
