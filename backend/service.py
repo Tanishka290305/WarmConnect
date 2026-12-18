@@ -129,7 +129,8 @@ class Community:
                 preferences = data['preferences']
                 if not isinstance(preferences, dict):
                     raise Problem(400, 'Preferences must be an object.')
-                options = {'language': {'English', 'Hindi'}, 'radius': {'All', '1 km', '2 km', '5 km', '10 km', '20 km', '50 km', '100 km'},
+                options = {'language': {'English', 'Hindi'},
+                           'radius': {'All', 'Whole city', '1 km', '2 km', '5 km', '10 km', '20 km', '25 km', '50 km', '100 km'},
                            'voice': {'Hindi + English', 'English', 'Hindi'}}
                 for key, setting in preferences.items():
                     if key in options and (not isinstance(setting, str) or setting not in options[key]):
@@ -222,6 +223,17 @@ class Community:
         if not request.get('photoKey'):
             raise Problem(404, 'This request has no photo.')
         return {'url': media.photo_url(request['photoKey'])}
+
+    def nearby_requests(self, query):
+        city = query.get('city', '').strip()
+        if not city and self.user.get('sub'):
+            profile = self.store.get('profile#' + self.user['sub']) or {}
+            city = profile.get('city', '').strip()
+        if city:
+            return self.requests({**query, 'city': city})
+        if 'latitude' in query or 'longitude' in query:
+            return self.requests(query)
+        return []
 
     def requests(self, query):
         origin = coordinates(query) if 'latitude' in query or 'longitude' in query else None
@@ -383,6 +395,8 @@ class Community:
             if not offer['available'] or offer['status'] != 'listed' or offer['availableUntil'] < datetime.now(timezone.utc).isoformat():
                 continue
             loc = public_location(offer['location'])
+            if query.get('city') and loc['city'].casefold() != query['city'].strip().casefold():
+                continue
             if (query.get('category') and query['category'] != offer['category']) or (origin and radius is not None and distance(origin, loc) > radius):
                 continue
             rows.append({**{key: offer[key] for key in ('id', 'name', 'category', 'available')}, 'location': loc})

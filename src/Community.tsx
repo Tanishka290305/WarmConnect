@@ -7,6 +7,7 @@ import {api,formatTime,message,signOut,uploadMedia,type Allocation,type Assistan
 import {Status,useAction,useAssistantPageContext,useLive,useProfile,useRemote} from './live';
 import {LiveNeedCard,requestTitle,StateCityFields} from './live-ui';
 import {stateForCity} from './india-locations';
+import {searchRadii,wholeCity} from './places';
 import VoiceInput from './VoiceInput';
 import {certificatePdf,createCertificate} from './certificate';
 
@@ -385,11 +386,11 @@ export function Settings(){
   const go=useNavigate();
   const action=useAction();
   const [section,set]=useState('');
-  const prefs:Preferences={language:'English',radius:'All',voice:'Hindi + English',nearby:true,messages:true,rewards:false,...profile?.preferences};
+  const prefs:Preferences={language:'English',radius:wholeCity,voice:'Hindi + English',nearby:true,messages:true,rewards:false,...profile?.preferences};
   return <><Heading title="Settings" back="/profile"/><div className="split"><div className="panel stack">
     <h2>Preferences</h2>
-    {([['language','Language',['English','Hindi']],['radius','Search radius',['All','1 km','2 km','5 km','10 km','20 km','50 km','100 km']],['voice','Voice input',['Hindi + English','English','Hindi']]] as const).map(([key,label,options])=>
-      <label key={key}>{label}<select value={prefs[key]} disabled={action.pending} onChange={e=>void action.run('/profile','PATCH',{preferences:{[key]:e.target.value}})}>{options.map(option=><option key={option}>{option}</option>)}</select></label>)}
+    {([['language','Language',['English','Hindi']],['radius','Search radius',[wholeCity,...searchRadii.map(k=>k+' km')]],['voice','Voice input',['Hindi + English','English','Hindi']]] as const).map(([key,label,options])=>
+      <label key={key}>{label}<select value={key==='radius'&&prefs.radius==='All'?wholeCity:prefs[key]} disabled={action.pending} onChange={e=>void action.run('/profile','PATCH',{preferences:{[key]:e.target.value}})}>{options.map(option=><option key={option}>{option}</option>)}</select></label>)}
     <h3>Alerts</h3>{([['nearby','Nearby requests'],['messages','Chat messages'],['rewards','Rewards']] as const).map(([key,label])=>
       <label className="fact" key={key}>{label}<input type="checkbox" checked={prefs[key]} disabled={action.pending} onChange={e=>void action.run('/profile','PATCH',{preferences:{[key]:e.target.checked}})}/></label>)}
     <p className="notice">Your preferences apply to activity shown in the app.</p><Status error={action.error}/>

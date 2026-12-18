@@ -2,6 +2,8 @@ import {createContext, useCallback, useContext, useEffect, useRef, useState, typ
 import {useLocation, useNavigate} from 'react-router-dom';
 import {api, ApiError, hasSession, message, type Need, type Profile, type RequestInput} from './api';
 
+import {findCity, type Coordinates} from './places';
+
 const Live = createContext<{
   signedIn: boolean;
   syncSession: () => void;
@@ -120,31 +122,32 @@ export function Status({loading, error}: {loading?: boolean; error?: string}) {
   return loading ? <p className="notice" role="status">Loading…</p> : null;
 }
 
-export type NearbyRadius = number | 'all';
-export const nearbyRadii = [1, 2, 5, 10, 20, 50, 100] as const;
+export function useCityCenter(city: string, enabled: boolean) {
+  const [result, setResult] = useState<{city: string; point?: Coordinates; error?: string}>();
+  useEffect(() => {
+    if (!city || !enabled) return;
+    const controller = new AbortController();
+    findCity(city, controller.signal).then(point => {
+      if (!controller.signal.aborted) setResult({city, point});
+    }).catch(() => {
+      if (!controller.signal.aborted) setResult({city, error: 'Could not find the city centre. Use your location or choose Whole city.'});
+    });
+    return () => controller.abort();
+  }, [city, enabled]);
+  return result?.city === city ? result : undefined;
+}
 
-export function useNearby(radius: NearbyRadius, category?: string, filters?: {priority: string; beneficiary: string; outstanding: boolean}) {
-  const [origin, setOrigin] = useState<{latitude: number; longitude: number}>();
-  const [locationError, setLocationError] = useState('');
-  const params = new URLSearchParams({radius: String(radius)});
+export function useNearby(city: string, radius?: number, origin?: Coordinates, category?: string,
+  filters?: {priority: string; beneficiary: string; outstanding: boolean}) {
+  const params = new URLSearchParams({city});
+  if (radius !== undefined && origin) {
+    params.set('radius', String(radius));
+    params.set('latitude', String(origin.latitude));
+    params.set('longitude', String(origin.longitude));
+  }
   if (category) params.set('category', category);
   if (filters?.priority) params.set('priority', filters.priority);
   if (filters?.beneficiary) params.set('beneficiary', filters.beneficiary);
   if (filters?.outstanding) params.set('outstanding', 'true');
-  if (origin) {
-    params.set('latitude', String(origin.latitude));
-    params.set('longitude', String(origin.longitude));
-  }
-  const needsLocation = radius !== 'all' && !origin;
-  const result = useRemote<Need[]>(needsLocation ? null : '/requests/nearby?' + params);
-  function locate() {
-    setLocationError('');
-    if (!navigator.geolocation) {
-      setLocationError('Location access is unavailable in this browser.');
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(({coords}) => setOrigin({latitude: coords.latitude, longitude: coords.longitude}),
-      () => setLocationError('Could not access your location. Check your browser permissions.'), {timeout: 10000});
-  }
-  return {...result, origin, locate, locationError, needsLocation};
+  return useRemote<Need[]>(city && (radius === undefined || origin) ? '/requests/nearby?' + params : null);
 }

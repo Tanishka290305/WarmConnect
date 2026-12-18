@@ -1,14 +1,15 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
 import {ArrowRight,MapPin,Check,Package,Clock} from 'lucide-react';
 import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput} from './shared';
 import {categories,formatTime,message,uploadMedia,type Allocation,type AssistantReply,type DemandGroup,type Location,type Match,type NearbyOffer,type Need,type Offer,type OfferResource,type Opportunity,type Organisation,type RequestInput,type Resource} from './api';
-import {Status,useAction,useAssistantPageContext,useLive,useNearby,useProfile,useRemote,type NearbyRadius} from './live';
+import {Status,useAction,useAssistantPageContext,useCityCenter,useLive,useNearby,useProfile,useRemote} from './live';
 import {blankLocation,formatLocation,LiveNeedCard,localInputTime,LocationFields,NearbyRadiusSelect,requestImage,requestTitle,ResourceFields,SaveRequest,toIso,validLocation,type LocationDraft} from './live-ui';
 import {stateForCity} from './india-locations';
 import type {MapPoint} from './CommunityMap';
 import LazyMap from './LazyMap';
 import VoiceInput from './VoiceInput';
+import {addressAt,browserLocation,browsingCity,searchRadii,type Coordinates} from './places';
 
 function PhotoPanel({image,title,sub}:{image:string,title:string,sub?:string}){
   return <aside className="photo-panel"><Art name={image} alt={title}/><div><h2>{title}</h2>{sub&&<p>{sub}</p>}</div></aside>;
@@ -43,7 +44,7 @@ function OptionalRequestFields({value,set}:{value:OptionalRequestDetails;set:(va
   </details>;
 }
 
-export function RequestForm(){
+export function RequestForm({report=false}:{report?:boolean}){
   const {draft,setDraft}=useLive();
   const {data:profile}=useProfile();
   const go=useNavigate();
@@ -51,7 +52,7 @@ export function RequestForm(){
   const {state}=useLocation();
   const assistant=(state?.assistant as AssistantReply|undefined)?.draft;
   const editing=params.has('edit')?draft:null;
-  const [who,setWho]=useState(editing?.beneficiary || assistant?.beneficiary || 'My family');
+  const [who,setWho]=useState(editing?.beneficiary || assistant?.beneficiary || (report?'Someone else':'My family'));
   const [items,setItems]=useState<Resource[]>(()=>{
     const resources=editing?.items || assistant?.items.map(item=>({...item,quantity:item.quantity??0})) || [];
     const supported=resources.filter(item=>item.category!=='Volunteering');
@@ -153,60 +154,127 @@ export function Review(){
 
 export function Discover({map=false,volunteer=false}:{map?:boolean,volunteer?:boolean}){
   const {data:profile}=useProfile();
-  const [params]=useSearchParams();
+  const [params,setParams]=useSearchParams();
   const suggested=params.get('category')||'';
   const [category,setCategory]=useState(categories.includes(suggested)?suggested:'All categories');
-  const [radius,setRadius]=useState<NearbyRadius>();
   const [activity,setActivity]=useState('Nearby');
   const [pin,setPin]=useState('');
   const [priority,setPriority]=useState('');
   const [beneficiary,setBeneficiary]=useState('');
   const [outstanding,setOutstanding]=useState(false);
-  const selectedRadius=radius??(parseFloat(profile?.preferences.radius || '') || 'all');
-  const nearby=useNearby(selectedRadius,category==='All categories'?undefined:category,{priority,beneficiary,outstanding});
+  const {signedIn}=useLive();
+  const city=(params.get('city')||browsingCity(profile,signedIn)).trim();
+  const radiusValue=parseInt(params.get('radius') ?? profile?.preferences.radius ?? '',10);
+  const radius=searchRadii.includes(radiusValue)?radiusValue:undefined;
+  const [cityInput,setCityInput]=useState(city);
+  const [detected,setDetected]=useState<{city:string; point:Coordinates}>();
+  const [locationError,setLocationError]=useState('');
+  const [locating,setLocating]=useState(false);
+  const locationLookup=useRef<AbortController>(null);
+  const currentLocation=detected?.city===city?detected.point:undefined;
+  const cityCenter=useCityCenter(city,(map||radius!==undefined)&&!currentLocation);
+  const origin=currentLocation||cityCenter?.point;
+
+  useEffect(()=>setCityInput(city),[city]);
+  useEffect(()=>()=>locationLookup.current?.abort(),[]);
+  function chooseCity(nextCity:string){
+    locationLookup.current?.abort();
+    setLocating(false);
+    setLocationError('');
+    setDetected(undefined);
+    setPin('');
+    const next=new URLSearchParams(params);
+    next.set('city',nextCity);
+    if(!profile?.city)sessionStorage.setItem('warmconnect.city.'+(profile?.id||'guest'),nextCity);
+    setParams(next);
+  }
+
+  async function locate(){
+    locationLookup.current?.abort();
+    const controller=new AbortController();
+    locationLookup.current=controller;
+    setLocationError('');
+    setLocating(true);
+    try{
+      const point=await browserLocation();
+      if(controller.signal.aborted)return;
+      const address=await addressAt(point,controller.signal);
+      if(controller.signal.aborted)return;
+      if(!address.city)throw new Error('Could not identify your city. Enter it above.');
+      setDetected({city:address.city,point});
+      setPin('');
+      const next=new URLSearchParams(params);
+      next.set('city',address.city);
+      if(!profile?.city)sessionStorage.setItem('warmconnect.city.'+(profile?.id||'guest'),address.city);
+      setParams(next);
+    }catch(failure){
+      if(!controller.signal.aborted)setLocationError(message(failure));
+    }finally{
+      if(!controller.signal.aborted)setLocating(false);
+    }
+  }
+
+  const nearby=useNearby(city,radius,origin,category==='All categories'?undefined:category,{priority,beneficiary,outstanding});
   const {pathname}=useLocation();
-  const assistantFilters=new URLSearchParams({radius:String(nearby.origin?selectedRadius:'all')});
+  const assistantFilters=new URLSearchParams({city,radius:String(origin&&radius!==undefined?radius:'all')});
   if(category!=='All categories')assistantFilters.set('category',category);
   if(priority)assistantFilters.set('priority',priority);
   if(beneficiary)assistantFilters.set('beneficiary',beneficiary);
   if(outstanding)assistantFilters.set('outstanding','true');
-  if(nearby.origin){assistantFilters.set('latitude',String(nearby.origin.latitude));assistantFilters.set('longitude',String(nearby.origin.longitude))}
+  if(origin&&radius!==undefined){assistantFilters.set('latitude',String(origin.latitude));assistantFilters.set('longitude',String(origin.longitude))}
   if(pin)assistantFilters.set('selected',pin);
   useAssistantPageContext(pathname+'?'+assistantFilters);
-  const list=nearby.data || [];
-  const coordinates=nearby.origin?new URLSearchParams({...Object.fromEntries(Object.entries(nearby.origin).map(([key,value])=>[key,String(value)])),radius:String(selectedRadius)}):new URLSearchParams();
+  const list=nearby.data||[];
+  const coordinates=new URLSearchParams({city});
+  if(radius!==undefined&&origin){
+    coordinates.set('latitude',String(origin.latitude));
+    coordinates.set('longitude',String(origin.longitude));
+    coordinates.set('radius',String(radius));
+  }
   if(category!=='All categories')coordinates.set('category',category);
-  const offers=useRemote<NearbyOffer[]>(map&&!nearby.needsLocation?'/offers/nearby?'+coordinates:null);
-  const organisations=useRemote<Organisation[]>(map?'/organisations':null);
-  const opportunities=useRemote<Opportunity[]>(map?'/opportunities':null);
-  const groups=useRemote<DemandGroup[]>(map&&profile?.organisationId?'/groups':null);
+  const showCityMap=map&&Boolean(city)&&(radius===undefined||Boolean(origin));
+  const offers=useRemote<NearbyOffer[]>(showCityMap?'/offers/nearby?'+coordinates:null);
+  const organisations=useRemote<Organisation[]>(showCityMap?'/organisations':null);
+  const opportunities=useRemote<Opportunity[]>(showCityMap?'/opportunities?'+new URLSearchParams({city}):null);
+  const groups=useRemote<DemandGroup[]>(showCityMap&&profile?.organisationId?'/groups?'+new URLSearchParams({city}):null);
+  const inCity=(name:string)=>name.trim().toLowerCase()===city.toLowerCase();
   const points:MapPoint[]=[
     ...list.map(need=>({id:need.id,title:requestTitle(need),...need.location,kind:'need' as const})),
-    ...(offers.data||[]).map(offer=>({id:offer.id,title:offer.name,...offer.location,kind:'offer' as const})),
-    ...(organisations.data||[]).flatMap(org=>org.location?[{id:org.id,title:org.name,...org.location,kind:'organisation' as const}]:[]),
-    ...(opportunities.data||[]).map(row=>({id:row.id,title:row.title,...row.location,kind:'activity' as const})),
-    ...(groups.data||[]).map(group=>({...group,title:group.category+' · '+group.area,kind:'group' as const})),
+    ...(offers.data||[]).filter(offer=>inCity(offer.location.city)).map(offer=>({id:offer.id,title:offer.name,...offer.location,kind:'offer' as const})),
+    ...(organisations.data||[]).flatMap(org=>org.location&&inCity(org.location.city)?[{id:org.id,title:org.name,...org.location,kind:'organisation' as const}]:[]),
+    ...(opportunities.data||[]).filter(row=>inCity(row.location.city)).map(row=>({id:row.id,title:row.title,...row.location,kind:'activity' as const})),
+    ...(groups.data||[]).filter(group=>inCity(group.city)).map(group=>({...group,title:group.category+' · '+group.area,kind:'group' as const})),
   ];
+  const query=params.size?'?'+params:'';
+  const findingCenter=Boolean(city&&radius!==undefined&&!origin&&!cityCenter?.error);
+  const empty=!city?'Choose a city to see nearby requests.':nearby.data&&!list.length?'No requests match these filters in '+city+'.':'';
+
   const active=points.find(point=>point.id===pin);
   const selected=list.find(need=>need.id===pin)||(!active?list[0]:undefined);
   return <><Heading title={volunteer?'Help in person':'Nearby requests'} sub={volunteer?'Bring your own supplies directly to someone nearby.':'Find people and animals who need winter essentials.'}/>
     <div className="toolbar">
-      {volunteer?<Choices items={['Nearby','My activity']} value={activity} set={setActivity}/>:<div className="choices"><Link className={!map?'chosen':''} to="/nearby">List</Link><Link className={map?'chosen':''} to="/map">Map</Link></div>}
-      <NearbyRadiusSelect value={selectedRadius} set={value=>{setRadius(value);if(value!=='all'&&!nearby.origin)nearby.locate()}}/>
+      <form className="city-search" onSubmit={e=>{e.preventDefault();if(cityInput.trim())chooseCity(cityInput.trim())}}>
+        <input aria-label="City to explore" placeholder="Enter an Indian city" maxLength={150} value={cityInput} onChange={e=>setCityInput(e.target.value)}/>
+        <button className="btn secondary" disabled={!cityInput.trim()}>Explore city</button>
+      </form>
+      <button className="inline" disabled={locating} onClick={()=>void locate()}><MapPin size={16}/>{locating?'Finding your city…':'Use my location'}</button>
+    </div>
+    <div className="toolbar">
+      {volunteer?<Choices items={['Nearby','My activity']} value={activity} set={setActivity}/>:<div className="choices"><Link className={!map?'chosen':''} to={'/nearby'+query}>List</Link><Link className={map?'chosen':''} to={'/map'+query}>Map</Link></div>}
+      <NearbyRadiusSelect value={radius} set={value=>{const next=new URLSearchParams(params);next.set('radius',String(value??'city'));setParams(next)}}/>
       <select aria-label="Category" value={category} onChange={e=>setCategory(e.target.value)}>{['All categories',...categories].map(key=><option key={key}>{key}</option>)}</select>
       <select aria-label="Beneficiary" value={beneficiary} onChange={e=>setBeneficiary(e.target.value)}><option value="">People and animals</option><option value="human">People</option><option value="animal">Animals</option></select>
       <select aria-label="Priority" value={priority} onChange={e=>setPriority(e.target.value)}><option value="">Any priority</option><option value="urgent">Urgent</option><option value="high">High</option><option value="normal">Normal</option></select>
       <label className="check"><input type="checkbox" checked={outstanding} onChange={e=>setOutstanding(e.target.checked)}/> Items available to pledge</label>
-      <button className="inline" onClick={nearby.locate}><MapPin size={16}/> Use my location</button>
       {volunteer&&<Link className="inline" to="/opportunities">Organisation activities</Link>}
     </div>
-    <Status loading={nearby.loading} error={nearby.error||nearby.locationError}/>
-    {nearby.needsLocation&&<p className="notice">Use your location to find requests within {selectedRadius} km, or select All.</p>}
-    {activity==='My activity'?<Row to="/commitment" title="My commitments"/>:map?<div className="split"><div className="map"><LazyMap points={points} initial={nearby.origin} selected={pin||selected?.id} onSelect={point=>setPin(point.id)}/></div>
+    <Status loading={nearby.loading||findingCenter} error={nearby.error||locationError||(radius!==undefined&&!currentLocation?cityCenter?.error:undefined)}/>
+    {radius!==undefined&&origin&&<p className="meta">Within {radius} km of {currentLocation?'your location':city+' city centre'}.</p>}
+    {activity==='My activity'?<Row to="/commitment" title="My commitments"/>:map?<div className="split"><div className="map"><LazyMap points={points} initial={origin} selected={pin||selected?.id} onSelect={point=>setPin(point.id)}/></div>
       {selected?<LiveNeedCard need={selected}/>:active?<section className="panel stack"><h2>{active.title}</h2>
         {active.kind==='activity'?<CTA to={'/opportunities/'+active.id}>View activity</CTA>:active.kind==='organisation'?<p>{organisations.data?.find(org=>org.id===active.id)?.description||'Community organisation'}</p>:
         active.kind==='group'?<p>{groups.data?.find(group=>group.id===active.id)?.outstanding} outstanding items</p>:
-        <p>{offers.data?.find(offer=>offer.id===active.id)?.available} available</p>}</section>:!nearby.needsLocation&&!nearby.loading&&!nearby.error&&<p>No requests match these filters.</p>}</div>:<div className="cards">{list.map(need=><LiveNeedCard need={need} key={need.id}/>)}{!list.length&&!nearby.needsLocation&&!nearby.loading&&!nearby.error&&<p>No requests match these filters.</p>}</div>}
+        <p>{offers.data?.find(offer=>offer.id===active.id)?.available} available</p>}</section>:empty&&<p>{empty}</p>}</div>:<div className="cards">{list.map(need=><LiveNeedCard need={need} key={need.id}/>)}{empty&&<p>{empty}</p>}</div>}
   </>;
 }
 

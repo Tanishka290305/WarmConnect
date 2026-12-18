@@ -1,5 +1,7 @@
 import {useEffect,useRef} from 'react';
-import {circleMarker,featureGroup,latLng,map,tileLayer,type Map,type LeafletMouseEvent} from 'leaflet';
+import {Browser,circleMarker,featureGroup,latLng,map,tileLayer,type Map,type LeafletMouseEvent} from 'leaflet';
+import {maplibreGL} from '@maplibre/maplibre-gl-leaflet';
+import 'maplibre-gl/dist/maplibre-gl.css';
 import 'leaflet/dist/leaflet.css';
 import './community-map.css';
 
@@ -11,10 +13,36 @@ export type MapPoint = {
   kind?: 'need' | 'organisation' | 'offer' | 'activity' | 'group';
 };
 
-const jaipur = {latitude: 26.9124, longitude: 75.7873};
+const india: [[number, number], [number, number]] = [[6.5, 68], [37.5, 98]];
 const tiles = import.meta.env.VITE_WARMCONNECT_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const attribution = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
 const colors = {need: '#eec41e', organisation: '#546c3f', offer: '#465b83', activity: '#683b76', group: '#8a4242'};
+
+function addStreetMap(view: Map) {
+  function useRaster() {
+    view.setMaxZoom(Browser.retina ? 18 : 19);
+    tileLayer(tiles,{attribution,detectRetina:true,maxZoom:19}).addTo(view);
+  }
+  if(import.meta.env.VITE_WARMCONNECT_TILE_URL || !window.WebGL2RenderingContext) {
+    useRaster();
+    return;
+  }
+  // Some devices expose WebGL in the browser but cannot create a rendering context.
+  const probe=document.createElement('canvas').getContext('webgl2');
+  if(!probe) {
+    useRaster();
+    return;
+  }
+  probe.getExtension('WEBGL_lose_context')?.loseContext();
+  const streets=maplibreGL({style:'https://tiles.openfreemap.org/styles/liberty',interactive:false}).addTo(view);
+  const renderer=streets.getMaplibreMap();
+  function fallback() {
+    streets.remove();
+    useRaster();
+  }
+  renderer.once('error',fallback);
+  renderer.once('load',()=>renderer.off('error',fallback));
+}
 
 export default function CommunityMap({points,selected,onSelect,onPick,initial}:{
   points: MapPoint[];
@@ -32,12 +60,15 @@ export default function CommunityMap({points,selected,onSelect,onPick,initial}:{
 
   useEffect(()=>{
     if(!element.current)return;
-    const start=initial||jaipur;
-    const mounted=map(element.current,{scrollWheelZoom:false}).setView([start.latitude,start.longitude],12);
+    const mounted=map(element.current,{scrollWheelZoom:true,minZoom:3,maxZoom:21}).fitBounds(india);
     instance.current=mounted;
     layer.current=featureGroup().addTo(mounted);
-    tileLayer(tiles,{attribution,maxZoom:19}).addTo(mounted);
-    const click=(event:LeafletMouseEvent)=>handlers.current.onPick?.(event.latlng.lat,event.latlng.lng);
+    addStreetMap(mounted);
+    const click=(event:LeafletMouseEvent)=>{
+      if(!handlers.current.onPick)return;
+      if(mounted.getZoom()<12) mounted.setView(event.latlng,13,{animate:false});
+      handlers.current.onPick(event.latlng.lat,event.latlng.lng);
+    };
     mounted.on('click',click);
     const observer=new ResizeObserver(()=>mounted.invalidateSize({pan:false}));
     observer.observe(element.current);
@@ -48,7 +79,12 @@ export default function CommunityMap({points,selected,onSelect,onPick,initial}:{
       layer.current=null;
       fitted.current='';
     };
-  },[initial?.latitude,initial?.longitude]);
+  },[]);
+
+  useEffect(()=>{
+    if(initial)instance.current?.setView([initial.latitude,initial.longitude],onPick?16:12,{animate:false});
+    else instance.current?.fitBounds(india,{animate:false});
+  },[initial?.latitude,initial?.longitude,Boolean(onPick)]);
 
   useEffect(()=>{
     const view=instance.current;
@@ -75,5 +111,8 @@ export default function CommunityMap({points,selected,onSelect,onPick,initial}:{
     }
   },[points,selected,Boolean(onPick),initial?.latitude,initial?.longitude]);
 
-  return <div ref={element} className="community-map" aria-label={onPick?'Choose a location on the map':'Map of nearby assistance'}/>;
+  return <div className="map-view">
+    <div ref={element} className="community-map" aria-label={onPick?'Choose a location on the map':'Map of nearby assistance'}/>
+    <button className="map-india" type="button" onClick={()=>instance.current?.fitBounds(india)}>View India</button>
+  </div>;
 }

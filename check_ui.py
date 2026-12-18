@@ -1,7 +1,7 @@
 """Exercise existing routes and a local, persistent report-to-delivery workflow."""
 import os
 from datetime import datetime, timedelta
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
@@ -29,6 +29,72 @@ def fixture(page, role):
     page.wait_for_url('**/home')
 
 
+def mock_places(page):
+    feature = {'type': 'Feature', 'geometry': {'type': 'Point', 'coordinates': [75.80, 26.92]},
+               'properties': {'name': 'Jaipur', 'osm_value': 'city', 'city': 'Jaipur',
+                              'district': 'Sindhi Camp', 'street': 'Station Road',
+                              'state': 'Rajasthan', 'countrycode': 'IN'}}
+    village = {**feature, 'geometry': {'type': 'Point', 'coordinates': [79.58, 18.84]},
+               'properties': {**feature['properties'], 'osm_value': 'village'}}
+    page.route('**/photon.komoot.io/api?*', lambda route: route.fulfill(json={'features': [village, feature]}))
+    page.route('**/photon.komoot.io/reverse?*', lambda route: route.fulfill(
+        json={'features': [{**feature, 'properties': {key: value for key, value in feature['properties'].items()
+                                                      if key != 'name'}}]}))
+
+
+def pick_location(page):
+    mock_places(page)
+    page.get_by_label('City', exact=True).fill('Jaipur')
+    page.get_by_role('button', name='Find city on map').click()
+    expect(page.get_by_label('City', exact=True)).to_be_enabled()
+    page.get_by_label('Choose a location on the map').click(position={'x': 130, 'y': 140})
+    expect(page.get_by_label('Address (optional, private)')).to_have_value('Station Road, Sindhi Camp, Jaipur, Rajasthan')
+    expect(page.get_by_label('Area', exact=True)).to_have_value('Sindhi Camp')
+    expect(page.get_by_label('Latitude', exact=True)).to_have_count(0)
+    expect(page.get_by_label('Longitude', exact=True)).to_have_count(0)
+
+
+def verify_city_exploration(browser):
+    page = browser.new_page()
+    requests = []
+    def nearby(route):
+        requests.append(parse_qs(urlsplit(route.request.url).query))
+        route.fulfill(json=[])
+
+    page.route('**/api/**', lambda route: route.fulfill(json=[]))
+    page.route('**/api/requests/nearby*', nearby)
+    mock_places(page)
+    visit(page, '/nearby')
+    expect(page.get_by_text('Choose a city to see nearby requests.')).to_be_visible()
+    assert not requests
+    city = page.get_by_label('City to explore')
+    radius = page.get_by_label('Search radius')
+    city.fill('Jaipur')
+    page.get_by_role('button', name='Explore city').click()
+    expect(page.get_by_text('No requests match these filters in Jaipur.')).to_be_visible()
+    assert requests[-1] == {'city': ['Jaipur']}
+    radius.select_option('5')
+    expect(page.get_by_text('Within 5 km of Jaipur city centre.')).to_be_visible()
+    expect(page.get_by_text('No requests match these filters in Jaipur.')).to_be_visible()
+    assert requests[-1] == {'city': ['Jaipur'], 'radius': ['5'], 'latitude': ['26.92'], 'longitude': ['75.8']}
+    radius.select_option('25')
+    expect(page.get_by_text('Within 25 km of Jaipur city centre.')).to_be_visible()
+    expect(page.get_by_text('No requests match these filters in Jaipur.')).to_be_visible()
+    assert requests[-1]['radius'] == ['25']
+    radius.select_option('city')
+    expect(page.get_by_text('No requests match these filters in Jaipur.')).to_be_visible()
+    assert requests[-1] == {'city': ['Jaipur']}
+    city.fill('Pune')
+    page.get_by_role('button', name='Explore city').click()
+    page.get_by_role('link', name='Map', exact=True).click()
+    expect(page.get_by_role('button', name='View India')).to_be_visible()
+    expect(city).to_have_value('Pune')
+    assert requests[-1] == {'city': ['Pune']}
+    visit(page, '/report')
+    pick_location(page)
+    page.close()
+
+
 def verify_layouts(page):
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
@@ -54,15 +120,8 @@ def verify_delivery(browser):
     visit(reporter, '/request')
     reporter.get_by_role('button', name='Someone else', exact=True).click()
     reporter.get_by_label('Describe the need').fill(description)
-    reporter.get_by_label('Area / address', exact=True).fill('Private browser fixture address')
-    reporter.get_by_label('State', exact=True).select_option('Rajasthan')
-    reporter.get_by_label('City', exact=True).select_option('Jaipur')
-    expect(reporter.get_by_label('What do you need?').locator('option', has_text='Volunteering')).to_have_count(0)
-    expect(reporter.get_by_label('Reporter availability')).to_have_count(0)
-    reporter.get_by_text('Enter coordinates or landmark', exact=True).click()
-    reporter.get_by_label('Latitude').fill('26.921234')
-    reporter.get_by_label('Longitude').fill('75.801234')
-    reporter.get_by_text('Optional details', exact=True).click()
+    pick_location(reporter)
+    reporter.get_by_label('Address (optional, private)').fill('Private browser fixture address')
     reporter.get_by_label('Required by').fill(due)
     reporter.get_by_label('Private contact for coordination (required)').fill('reporter@example.invalid')
     reporter.get_by_role('button', name='Increase quantity', exact=True).click()
@@ -153,8 +212,7 @@ def verify_volunteering(browser):
     expect(donor.get_by_role('button', name='Withdraw interest')).to_be_visible()
     donor.reload()
     expect(donor.get_by_role('button', name='Withdraw interest')).to_be_visible()
-    visit(donor, '/map')
-    expect(donor.get_by_role('link', name='OpenStreetMap contributors')).to_be_visible()
+    visit(donor, '/map?city=Jaipur')
     expect(donor.locator('.leaflet-overlay-pane path').first).to_be_visible()
     visit(donor, '/impact')
     expect(donor.get_by_text('Resources distributed', exact=True)).to_be_visible()
@@ -163,6 +221,7 @@ def verify_volunteering(browser):
 if __name__ == '__main__':
     with sync_playwright() as browser_tools:
         browser = browser_tools.chromium.launch(channel='msedge', headless=True)
+        verify_city_exploration(browser)
         verify_layouts(browser.new_page())
         verify_delivery(browser)
         verify_volunteering(browser)

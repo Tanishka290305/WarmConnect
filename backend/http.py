@@ -86,7 +86,7 @@ def store():
 def routes(method, path, params, service, data, token):
     request_routes = {
         ('GET', '/requests'): lambda: service.requests(params),
-        ('GET', '/requests/nearby'): lambda: service.requests(params),
+        ('GET', '/requests/nearby'): lambda: service.nearby_requests(params),
         ('GET', '/profile/requests'): lambda: service.requests({**params, 'mine': 'true'}),
         ('POST', '/requests'): lambda: service.create_request(data, token),
         ('GET', '/offers'): lambda: service.offers(params),
