@@ -82,12 +82,14 @@ def verify_city_exploration(browser):
     expect(page.get_by_text('Within 25 km of Jaipur city centre.')).to_be_visible()
     expect(page.get_by_text('No requests match these filters in Jaipur.')).to_be_visible()
     assert requests[-1]['radius'] == ['25']
-    radius.select_option('city')
+    with page.expect_response('**/api/requests/nearby?city=Jaipur'):
+        radius.select_option('city')
     expect(page.get_by_text('No requests match these filters in Jaipur.')).to_be_visible()
     assert requests[-1] == {'city': ['Jaipur']}
     city.fill('Pune')
     page.get_by_role('button', name='Explore city').click()
-    page.get_by_role('link', name='Map', exact=True).click()
+    with page.expect_response('**/api/requests/nearby?city=Pune'):
+        page.get_by_role('link', name='Map', exact=True).click()
     expect(page.get_by_role('button', name='View India')).to_be_visible()
     expect(city).to_have_value('Pune')
     assert requests[-1] == {'city': ['Pune']}

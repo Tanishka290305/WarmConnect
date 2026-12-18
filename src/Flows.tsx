@@ -216,6 +216,9 @@ export function Discover({map=false,volunteer=false}:{map?:boolean,volunteer?:bo
   const origin=currentLocation||cityCenter?.point;
 
   useEffect(()=>setCityInput(city),[city]);
+  useEffect(()=>{
+    if(city&&!profile?.city)sessionStorage.setItem('warmconnect.city.'+(profile?.id||'guest'),city);
+  },[city,profile?.id,profile?.city]);
   useEffect(()=>()=>locationLookup.current?.abort(),[]);
   function chooseCity(nextCity:string){
     locationLookup.current?.abort();
@@ -225,7 +228,6 @@ export function Discover({map=false,volunteer=false}:{map?:boolean,volunteer?:bo
     setPin('');
     const next=new URLSearchParams(params);
     next.set('city',nextCity);
-    if(!profile?.city)sessionStorage.setItem('warmconnect.city.'+(profile?.id||'guest'),nextCity);
     setParams(next);
   }
 
@@ -245,7 +247,6 @@ export function Discover({map=false,volunteer=false}:{map?:boolean,volunteer?:bo
       setPin('');
       const next=new URLSearchParams(params);
       next.set('city',address.city);
-      if(!profile?.city)sessionStorage.setItem('warmconnect.city.'+(profile?.id||'guest'),address.city);
       setParams(next);
     }catch(failure){
       if(!controller.signal.aborted)setLocationError(message(failure));
