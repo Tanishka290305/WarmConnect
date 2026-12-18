@@ -4,6 +4,7 @@
 | --- | --- | --- |
 | P0 | Implementation PDF and existing frontend review | Complete |
 | P0 | Python API, DynamoDB records, request and offer workflows, matching, reservations, fulfilment | Verified against DynamoDB Local. Concurrent reservations, partial confirmations, idempotency, rollback, and private coordination passed |
+| P0 | General food requests can match food offers with descriptive item names | Verified matching, allocation, and dietary restrictions against DynamoDB Local. Deployed to Mumbai and verified the live Lambda package and API health |
 | P0 | Guest browsing, core frontend and NGO operations | User confirmed hosted signup. Isolated browser accounts passed Cognito sign-in, protected profiles, report and donation submission, pledge, delivery confirmation, sign-out, and re-sign-in. NGO workflows also passed locally |
 | P0 | English, Hindi, and Hinglish extraction | An English sample passed through the deployed Lambda and Bedrock. Live Hindi and Hinglish validation is pending |
 | P0 | AWS infrastructure and hosting | Core stack and Amplify deployed in Mumbai. [Hosted WarmConnect](https://main.d3dwk37an9kyvy.amplifyapp.com/). Automatic GitHub builds remain a separate setup step |

@@ -198,6 +198,37 @@ class CoreAPI(unittest.TestCase):
         self.totals(request['id'], 0, 0, 3)
         self.assertEqual(call('GET', path, 'donor')[1]['status'], 'delivered')
 
+    def test_food_offer_matches_general_food_request(self):
+        location = {**LOC, 'city': 'Food matching test ' + uuid4().hex[:10]}
+        data = {'beneficiary': 'Someone else', 'description': 'Food request for allocation test',
+                'location': location, 'requiredBy': when(24), 'availability': 'Evenings',
+                'items': [{'category': 'Food', 'name': 'Food', 'quantity': 6},
+                          {'category': 'Food', 'name': 'Rice', 'quantity': 2},
+                          {'category': 'Food', 'name': 'Food', 'quantity': 2, 'specifications': 'Vegetarian'}]}
+        status, request = call('POST', '/requests', 'reporter', data)
+        self.assertEqual(status, 201, request)
+        general, specific, dietary = request['items']
+
+        status, offered = call('POST', '/offers', 'donor', {
+            'location': location, 'availableFrom': when(-1), 'availableUntil': when(12), 'delivery': 'personal',
+            'items': [{'category': 'Food', 'name': 'Surplus food', 'condition': 'New', 'quantity': 10}],
+        })
+        self.assertEqual(status, 201, offered)
+        offer = '/offers/' + offered['offers'][0]['id']
+        status, matches = call('GET', offer + '/matches', 'donor')
+        self.assertEqual(status, 200, matches)
+        self.assertEqual([(row['itemId'], row['quantity']) for row in matches], [(general['id'], 6)])
+
+        plan = {'offerId': offered['offers'][0]['id'], 'deliveryTime': when(2)}
+        for item in (specific, dietary):
+            with self.subTest(item=item['id']):
+                status, result = call('POST', '/allocations', 'donor', {**plan, 'itemId': item['id'], 'quantity': 1})
+                self.assertEqual(status, 409, result)
+        status, result = call('POST', '/allocations', 'donor', {**plan, 'itemId': general['id'], 'quantity': 6})
+        self.assertEqual(status, 201, result)
+        self.assertEqual(result['allocations'][0]['reserved'], 6)
+        self.assertEqual(call('GET', offer, 'donor')[1]['available'], 4)
+
     def test_batch_allocation_rolls_back_when_second_request_cannot_be_reserved(self):
         _, first = self.create_need(quantity=3)
         _, second = self.create_need(quantity=1)

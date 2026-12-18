@@ -387,8 +387,11 @@ class Community:
         def normalise(value):
             return ' '.join(value.casefold().split())
 
-        if offer['category'] in {'Clothes', 'Animal bedding', 'Food', 'Shelter'} and normalise(offer['name']) != normalise(item['name']):
-            return False
+        if offer['category'] in {'Clothes', 'Animal bedding', 'Food', 'Shelter'}:
+            requested_name = normalise(item['name'])
+            general_food_request = item['category'] == 'Food' and requested_name == 'food'
+            if not general_food_request and normalise(offer['name']) != requested_name:
+                return False
         if item['specifications'] and normalise(item['specifications']) != normalise(offer['specifications']):
             return False
         return True
