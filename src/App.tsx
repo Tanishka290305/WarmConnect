@@ -23,9 +23,9 @@ function Header(){
   const links=[['Nearby requests','/nearby'],['Community impact','/impact']];
   if(signedIn&&profile?.organisationId)links.push(['NGO portal','/ngo']);
   return <><header><div className="bar"><Brand/>
-    <nav className="topnav">{links.map(([label,path])=><NavLink key={path} to={path}>{label}</NavLink>)}</nav>
+    <nav className="topnav"><NavLink to="/home">Home</NavLink>{links.map(([label,path])=><NavLink key={path} to={path}>{label}</NavLink>)}</nav>
     <div className="bar-tools">
-      <Link className="city" to="/nearby"><MapPin size={15}/> {browsingCity(profile,signedIn) || 'Choose city'}</Link>
+      <Link aria-label="Chats" title="Chats" className="circle header-chats" to="/chats"><MessageCircle size={18}/></Link>
       <Link aria-label="Notifications" className="circle" to="/notifications"><Bell size={18}/></Link>
       <Link className="avatar" to="/profile" aria-label="Profile"><Art name={profile?.photoUrl||'profile'} alt="Profile photo"/></Link>
       {signedIn&&<button className="inline logout" aria-label="Logout" onClick={()=>{signOut();setDraft(null);syncSession();go('/signin',{replace:true})}}><LogOut size={17}/><span>Logout</span></button>}

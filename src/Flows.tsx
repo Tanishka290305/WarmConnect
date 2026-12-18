@@ -129,7 +129,7 @@ export function RequestForm(){
   }
 
   return <><Heading title="Request help" sub="Get help for yourself, your family, or someone in your community."/>
-    <div className="split"><PhotoPanel image={photo||'family'} title="Winter essentials" photoUpload={{photo,set:setPhoto}}/><section className="panel stack">
+    <div className="split"><PhotoPanel image={photo||undefined} title="Winter essentials" photoUpload={{photo,set:setPhoto}}/><section className="panel stack">
       <h3>Who needs help?</h3><Choices items={beneficiaryTypes} value={who} set={setWho}/>
       <div className="request-description">
         <label>Describe the need<textarea maxLength={2000} value={desc} placeholder="What would help, and where?" onChange={e=>setDesc(e.target.value)}/></label>

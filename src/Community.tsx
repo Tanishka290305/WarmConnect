@@ -3,11 +3,10 @@ import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-rout
 import {Heart,MapPin,Send,Trophy,Users,PawPrint,Package,Soup,Download,Share2,MessageCircle} from 'lucide-react';
 import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput,useApp} from './shared';
 
-import {api,formatTime,message,signOut,uploadMedia,type Allocation,type AssistantReply,type ImpactData,type Need,type Preferences,type Profile as ProfileData} from './api';
+import {api,formatTime,message,signOut,uploadMedia,type Allocation,type AssistantReply,type ImpactData,type Need,type Profile as ProfileData} from './api';
 import {Status,useAction,useAssistantPageContext,useLive,useProfile,useRemote} from './live';
 import {LiveNeedCard,requestTitle,StateCityFields} from './live-ui';
 import {stateForCity} from './india-locations';
-import {searchRadii,wholeCity} from './places';
 import VoiceInput from './VoiceInput';
 import {certificatePdf,createCertificate} from './certificate';
 
@@ -39,8 +38,7 @@ function AssistantConversation({page,organisation}:{page:string;organisation:boo
     const result=await action.run<AssistantReply>('/ai/assistant','POST',{text:value,page,history},false);
     if(result)setTurns(previous=>previous.map((turn,index)=>index===previous.length-1?{...turn,reply:result}:turn));
   }
-  return <><Heading title="WarmConnect AI"/><div className="split"><div className="art-intro"><Art name="chat"/><h2>How can I help?</h2>
-    <CTA secondary to="/ai/update">Do it with AI</CTA></div><section className="panel stack">
+  return <><Heading title="WarmConnect AI"/><div className="split"><div className="art-intro"><Art name="chat"/><h2>How can I help?</h2></div><section className="panel stack">
     {!signedIn&&<CTA to="/signin?next=%2Fai">Sign in to ask about your account</CTA>}
     <div className="line"><p className="meta">{organisation?'Organisation assistant':'Personal assistant'}</p>
       {turns.length>0&&<button className="inline" disabled={action.pending} onClick={()=>{setTurns([]);action.setError('')}}>New chat</button>}</div>
@@ -267,7 +265,7 @@ export function Certificate(){
   return <><Heading title="Certificate" back="/rewards"/><Status {...result}/>
     {!signedIn&&<CTA to="/signin?next=%2Fcertificate">Sign in to see your certificate</CTA>}
     {data&&!data.certificateAvailable&&<p className="notice">A service certificate is available after your first confirmed delivery.</p>}
-    {data?.certificateAvailable&&!data.name&&<CTA to="/profile">Add your name to your profile</CTA>}
+    {data?.certificateAvailable&&!data.name&&<CTA to="/settings">Add your name to your profile</CTA>}
     {preview&&<div className="split"><Art name={preview} className="cert" alt="WarmConnect winter service certificate"/>
       <div className="panel stack"><Trophy/><h2>Winter service</h2><p>{data?.items} confirmed winter assistance items</p>
         <button className="btn" onClick={()=>download(certificatePdf(preview))}><Download size={17}/> Download PDF</button>
@@ -286,12 +284,10 @@ export function Profile(){
     <div className="split"><div className="panel stack">
       <div className="person"><Art name={profile?.photoUrl||'profile'} alt="Profile photo"/><div><h2>{profile?.name||'Guest'}</h2><p>{profile?.city||profile?.email||''}</p></div></div>
       {!signedIn&&<CTA to="/signin?next=%2Fprofile">Sign in</CTA>}
-      {profile&&<ProfilePhotoEditor key={'photo-'+profile.id} profile={profile}/>}
-      {profile&&<ProfileEditor key={'details-'+profile.id} profile={profile}/>}
-      <Link className="points" to="/rewards"><Heart/> <b>My rewards</b> ?</Link><Row to="/settings" title="Settings"/><Row to="/notifications" title="Notifications"/>
+      <Link className="points" to="/rewards"><Heart/> <b>My rewards</b> ?</Link><Row to="/settings" title="Settings"/>
       {signedIn&&<button className="btn secondary" onClick={()=>{signOut();setDraft(null);syncSession();go('/signin',{replace:true})}}>Logout</button>}
     </div><div className="panel stack">
-      {[['My requests','/my-requests'],['My donations','/donations/track'],['My commitments','/commitment'],['Community impact','/impact']].map(([title,path])=><Row key={path} to={path} title={title}/>)}
+      {[['My requests','/my-requests'],['My donations','/donations/track'],['My commitments','/commitment']].map(([title,path])=><Row key={path} to={path} title={title}/>)}
       {signedIn&&profile?.organisationId&&<Row title="NGO dashboard" to="/ngo"/>}
       <button className="inline" onClick={()=>setShowSaved(value=>!value)}>Saved requests ({profile?.saved.length||0})</button>
       {showSaved&&(!signedIn?<CTA to="/signin?next=%2Fprofile">Sign in to see saved requests</CTA>:
@@ -381,22 +377,21 @@ export function Notifications(){
   </section></>;
 }
 export function Settings(){
-  const {signedIn,syncSession,setDraft}=useLive();
-  const {data:profile}=useProfile();
-  const go=useNavigate();
+  const {signedIn}=useLive();
+  const result=useProfile();
+  const profile=result.data;
   const action=useAction();
-  const [section,set]=useState('');
-  const prefs:Preferences={language:'English',radius:wholeCity,voice:'Hindi + English',nearby:true,messages:true,rewards:false,...profile?.preferences};
-  return <><Heading title="Settings" back="/profile"/><div className="split"><div className="panel stack">
-    <h2>Preferences</h2>
-    {([['language','Language',['English','Hindi']],['radius','Search radius',[wholeCity,...searchRadii.map(k=>k+' km')]],['voice','Voice input',['Hindi + English','English','Hindi']]] as const).map(([key,label,options])=>
-      <label key={key}>{label}<select value={key==='radius'&&prefs.radius==='All'?wholeCity:prefs[key]} disabled={action.pending} onChange={e=>void action.run('/profile','PATCH',{preferences:{[key]:e.target.value}})}>{options.map(option=><option key={option}>{option}</option>)}</select></label>)}
-    <h3>Alerts</h3>{([['nearby','Nearby requests'],['messages','Chat messages'],['rewards','Rewards']] as const).map(([key,label])=>
-      <label className="fact" key={key}>{label}<input type="checkbox" checked={prefs[key]} disabled={action.pending} onChange={e=>void action.run('/profile','PATCH',{preferences:{[key]:e.target.checked}})}/></label>)}
-    <p className="notice">Your preferences apply to activity shown in the app.</p><Status error={action.error}/>
-    </div><div className="panel stack"><h2>Account</h2>
-    {['Privacy','Blocked users','Help and support'].map(label=><button className="row" key={label} onClick={()=>set(label)}>{label} ?</button>)}
-    {section&&<p className="notice">{section==='Privacy'?'Public requests show the area. Signed-in users can view a request’s phone number. Exact locations are restricted to active participants.':section==='Blocked users'?'There are no blocked accounts in this profile.':'Use Nearby to find requests or Offer Help to donate.'}</p>}
-    {signedIn?<button className="btn secondary" onClick={()=>{signOut();setDraft(null);syncSession();go('/signin',{replace:true})}}>Logout</button>:<CTA secondary to="/signin">Sign in</CTA>}
-  </div></div></>;
+  return <><Heading title="Settings" back="/profile"/><section className="panel narrow stack">
+    <h2>Account</h2><Status {...result}/>
+    {!signedIn&&<CTA to="/signin?next=%2Fsettings">Sign in to edit your account</CTA>}
+    {profile&&<>
+      <div className="person"><Art name={profile.photoUrl||'profile'} alt="Profile photo"/><div><h3>{profile.name||'Your profile'}</h3><p>{profile.email}</p></div></div>
+      <ProfileEditor key={'details-'+profile.id} profile={profile}/>
+      <ProfilePhotoEditor key={'photo-'+profile.id} profile={profile}/>
+      <label>Language<select value={profile.preferences.language||'English'} disabled={action.pending} onChange={e=>void action.run('/profile','PATCH',{preferences:{language:e.target.value}})}>
+        <option>English</option><option>Hindi</option>
+      </select></label>
+      <Status error={action.error}/>
+    </>}
+  </section></>;
 }

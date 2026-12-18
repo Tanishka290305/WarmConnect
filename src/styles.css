@@ -12,6 +12,7 @@ header{background:#fffefa;border-bottom:1px solid var(--line)}.bar,.wrap,footer{
 .nearby-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .nearby-tools select{width:auto;min-width:80px}
 .logout{white-space:nowrap}
+@media(max-width:760px){.header-chats{display:none}}
 .avatar img{height:100%;object-fit:cover}
 .profile-photo-preview{width:96px;height:96px;border-radius:50%;object-fit:cover}
 .optional-details{border:1px solid var(--line);border-radius:10px;padding:12px 14px}
@@ -27,6 +28,7 @@ header{background:#fffefa;border-bottom:1px solid var(--line)}.bar,.wrap,footer{
 @media(max-width:760px){.assistant-fab{display:none}}
 @media(max-width:760px){.logout span{display:none}.nearby-tools{gap:6px}.nearby-tools select{font-size:13px;min-width:62px;padding:7px}}
 .city-search{display:flex;align-items:center;gap:8px;max-width:100%}.city-search input{flex:1;width:14em}.city-search .btn{white-space:nowrap}
+.inline+.near-grid{margin-top:10px}
 .request-description{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 .request-description>p{grid-column:1/-1}
 .voice-icon.btn{width:46px;height:46px;padding:0}
