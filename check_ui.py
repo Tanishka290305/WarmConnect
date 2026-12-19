@@ -229,7 +229,7 @@ def verify_ngo_navigation(browser):
     fixture(page, 'ngo')
     pages = [('Donations', 'Donations'), ('Requests', 'Requests'),
              ('Community Impact', 'Community impact')]
-    shortcuts = [('Assistant', 'WarmConnect AI'), ('Chats', 'Chats'), ('Profile', 'Profile')]
+    shortcuts = [('Assistant', 'WarmConnect AI'), ('Chats', 'Chats')]
     navigation = page.get_by_role('navigation', name='Main navigation')
     expect(navigation.get_by_role('link')).to_have_text([label for label, _ in pages])
     for label, title in pages:
@@ -264,6 +264,8 @@ def verify_ngo_navigation(browser):
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), label
     header.get_by_role('link', name='Notifications').click()
     expect(page.get_by_role('heading', name='Notifications')).to_be_visible()
+    header.get_by_role('link', name='Profile', exact=True).click()
+    expect(page.get_by_role('heading', name='Profile', exact=True)).to_be_visible()
     page.close()
 
 
@@ -304,7 +306,6 @@ def verify_volunteering(browser):
     donor.reload()
     expect(donor.get_by_role('button', name='Withdraw interest')).to_be_visible()
     visit(donor, '/map?city=Jaipur')
-    donor.get_by_role('button', name='Filters').click()
     expect(donor.get_by_label('Beneficiary')).to_be_visible()
     expect(donor.locator('.leaflet-overlay-pane path').first).to_be_visible()
     visit(donor, '/impact')

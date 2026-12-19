@@ -1,0 +1,148 @@
+.ngo-dashboard-screen {
+  --line: #e6e6e6;
+  --muted: #626262;
+  --paper: #f5f5f5;
+  color: var(--ink);
+}
+
+:root:has(.ngo-dashboard-screen),
+body:has(.ngo-dashboard-screen),
+body:has(.ngo-dashboard-screen) header { background: #fff; }
+
+.ngo-dashboard-screen .ngo-hero { background: #fff4cc; }
+.ngo-dashboard-screen .ngo-hero + .toolbar { margin-top: 20px; }
+.ngo-requests-tools .btn { border-color: var(--sun); }
+.ngo-requests-tools .btn.secondary { border-color: var(--line); }
+.ngo-requests-tools .btn.secondary:hover { background: var(--paper); }
+
+.ngo-donations-grid { margin-top: 24px; }
+.ngo-donation-section {
+  min-width: 0;
+  padding: 19px 20px 5px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.ngo-donation-section h2 {
+  margin-bottom: 12px;
+  font: 700 21px/1.25 system-ui, "Segoe UI", sans-serif;
+  letter-spacing: -0.035em;
+}
+.ngo-donation-section > .ngo-donation-row + h2,
+.ngo-donation-section > .ngo-donation-empty + h2 { margin-top: 18px; }
+
+.ngo-donation-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 15px 0;
+  border-top: 1px solid var(--line);
+}
+
+.ngo-donation-thumb {
+  display: grid;
+  place-items: center;
+  align-self: start;
+  width: 55px;
+  height: 55px;
+  overflow: hidden;
+  border-radius: 9px;
+  background: var(--paper);
+  color: var(--muted);
+}
+.ngo-donation-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.ngo-donation-info, .ngo-request-info { min-width: 0; }
+.ngo-donation-info h3, .ngo-request-info h3 {
+  font: 700 16px/1.3 system-ui, "Segoe UI", sans-serif;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+.ngo-donation-info p, .ngo-request-info p {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.ngo-donation-info p svg, .ngo-request-info p svg { flex: none; margin-top: 1px; }
+
+.ngo-donation-status, .ngo-request-priority {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+.ngo-donation-status { margin-top: 7px; }
+.ngo-donation-status.pending, .ngo-request-priority[data-priority='high'] { background: #fff3c6; }
+.ngo-request-priority[data-priority='urgent'] { background: var(--sun); }
+
+.ngo-donation-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  background: #fff;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.ngo-donation-action.primary { border-color: var(--sun); background: var(--sun); }
+.ngo-donation-action:hover { background: var(--paper); }
+.ngo-donation-action.primary:hover { background: #f3cf27; border-color: #f3cf27; }
+.ngo-donation-photo-error { grid-column: 1 / -1; }
+.ngo-donation-empty { padding: 12px 0 16px; border-top: 1px solid var(--line); font-size: 14px; }
+
+.ngo-requests-list { align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); }
+.ngo-request-row {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.ngo-request-image { display: block; width: 72px; height: 72px; border-radius: 9px; overflow: hidden; background: var(--paper); }
+.ngo-request-image img { width: 100%; height: 100%; object-fit: cover; }
+.ngo-request-priority { margin-bottom: 5px; }
+.ngo-request-info small { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.ngo-request-actions { display: flex; flex-wrap: wrap; align-items: center; grid-column: 1 / -1; gap: 6px; }
+.ngo-request-save { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
+.ngo-request-save:hover, .ngo-request-save[aria-pressed='true'] { background: #fff3c6; }
+.ngo-request-actions .notice { width: 100%; font-size: 12px; }
+
+@media (max-width: 1050px) {
+  .ngo-donation-row { grid-template-columns: auto minmax(0, 1fr); row-gap: 8px; }
+  .ngo-donation-row .ngo-donation-action { grid-column: 2; justify-self: start; }
+}
+
+@media (max-width: 760px) {
+  .ngo-donations-grid, .ngo-requests-list { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .ngo-donation-section { padding: 15px 14px 3px; border-radius: 12px; }
+  .ngo-donation-section h2 { font-size: 18px; margin-bottom: 10px; }
+  .ngo-donation-row { gap: 8px 10px; padding: 13px 0; }
+  .ngo-donation-thumb { width: 45px; height: 45px; }
+  .ngo-donation-thumb svg { width: 21px; }
+  .ngo-donation-info h3, .ngo-request-info h3 { font-size: 15px; }
+  .ngo-donation-action { min-height: 33px; }
+  .ngo-request-row { grid-template-columns: 65px minmax(0, 1fr); gap: 10px; padding: 13px; }
+  .ngo-request-image { width: 65px; height: 65px; }
+  .ngo-request-save { width: 33px; height: 33px; }
+}

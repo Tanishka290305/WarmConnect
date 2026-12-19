@@ -2,7 +2,7 @@ import SmartMatching from './SmartMatching';
 import PlaceSearch from './PlaceSearch';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
-import {ArrowRight,MapPin,Check,MessageCircle,List,Map as MapIcon,SlidersHorizontal} from 'lucide-react';
+import {ArrowRight,MapPin,Check,MessageCircle,Package,ArrowUpRight} from 'lucide-react';
 import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput} from './shared';
 import {api,formatTime,message,uploadMedia,type Allocation,type AssistantReply,type DemandGroup,type Extraction,type Location,type Match,type NearbyOffer,type Need,type Offer,type Opportunity,type Organisation,type RequestInput} from './api';
 import {Status,useAction,useAssistantPageContext,useCityCenter,useLive,useNearby,useProfile,useRemote} from './live';
@@ -13,6 +13,7 @@ import LazyMap from './LazyMap';
 import VoiceInput from './VoiceInput';
 import {browsingCity,browsingPlace,rememberPlace,searchRadii} from './places';
 import './discover.css';
+import './ngo-dashboard.css';
 
 function PhotoPanel({image,title,sub,photoUpload}:{image?:string,title:string,sub?:string,photoUpload?:{photo:string;set:(value:string)=>void;description?:string;disabled?:boolean;compactChange?:boolean}}){
   return <aside className="photo-panel">
@@ -304,7 +305,6 @@ export function Discover({map=false,volunteer=false}:{map?:boolean,volunteer?:bo
   const [priority,setPriority]=useState(['urgent','high','normal'].includes(suggestedPriority)?suggestedPriority:'');
   const [beneficiary,setBeneficiary]=useState(!volunteer&&['human','animal'].includes(suggestedBeneficiary)?suggestedBeneficiary:'');
   const [outstanding,setOutstanding]=useState(!volunteer&&params.get('outstanding')==='true');
-  const [filtersOpen,setFiltersOpen]=useState(false);
   const {signedIn}=useLive();
   const city=(params.get('city')||browsingCity(profile,signedIn)).trim();
   const saved=browsingPlace(profile);
@@ -388,44 +388,36 @@ export function Discover({map=false,volunteer=false}:{map?:boolean,volunteer?:bo
     {status}{withinRadius}<div className="cards">{cards}{empty&&<p>{empty}</p>}</div>
   </>;
 
-  const activeFilters=Number(Boolean(priority))+Number(Boolean(beneficiary))+Number(outstanding);
   return <div className="discover-screen">
-    <Heading title="Nearby requests"/>
-    <div className="discover-toolbar">
-      <div className="discover-location">{locationControl}{radiusControl}</div>
-      <div className="discover-controls">
-        <nav className="discover-view" aria-label="Request view">
-          <Link aria-current={!map?'page':undefined} to={'/nearby'+query}><List size={16} aria-hidden="true"/> List</Link>
-          <Link aria-current={map?'page':undefined} to={'/map'+query}><MapIcon size={16} aria-hidden="true"/> Map</Link>
-        </nav>
-        <button className="discover-filter-toggle" type="button" aria-expanded={filtersOpen} aria-controls="nearby-filters" onClick={()=>setFiltersOpen(open=>!open)}>
-          <SlidersHorizontal size={17} aria-hidden="true"/> Filters {activeFilters>0&&<span>{activeFilters}</span>}
-        </button>
+    <Heading title="Nearby requests" sub="Find people and animals who need winter essentials."/>
+    <div className="toolbar">{locationControl}</div>
+    <div className="toolbar">
+      <div className="choices" aria-label="Request view">
+        <Link className={!map?'chosen':''} to={'/nearby'+query}>List</Link>
+        <Link className={map?'chosen':''} to={'/map'+query}>Map</Link>
       </div>
+      {radiusControl}
+      <select aria-label="Category" value={category} onChange={e=>setCategory(e.target.value)}>{['All categories',...availableCategories].map(key=><option key={key}>{key}</option>)}</select>
+      <select aria-label="Beneficiary" value={beneficiary} onChange={e=>setBeneficiary(e.target.value)}><option value="">People and animals</option><option value="human">People</option><option value="animal">Animals</option></select>
+      {priorityControl}
+      <label className="check"><input type="checkbox" checked={outstanding} onChange={e=>setOutstanding(e.target.checked)}/> Items available to pledge</label>
     </div>
-    <div className="discover-categories" role="group" aria-label="Category">
-      {['All categories',...availableCategories].map(key=><button type="button" key={key} aria-label={key} aria-pressed={category===key} onClick={()=>setCategory(key)}>{key==='All categories'?'All':key}</button>)}
-    </div>
-    <div className="discover-filters" id="nearby-filters" hidden={!filtersOpen}>
-      <label>Beneficiary<select value={beneficiary} onChange={e=>setBeneficiary(e.target.value)}><option value="">People and animals</option><option value="human">People</option><option value="animal">Animals</option></select></label>
-      <label>Priority{priorityControl}</label>
-      <label className="discover-pledge-filter"><input type="checkbox" checked={outstanding} onChange={e=>setOutstanding(e.target.checked)}/> Items available to pledge</label>
-      <button className="discover-clear-filters" type="button" disabled={!activeFilters} onClick={()=>{setPriority('');setBeneficiary('');setOutstanding(false)}}>Clear filters</button>
-    </div>
-    {status}
-    {(nearby.data||withinRadius)&&<div className="discover-results">
-      {nearby.data&&<strong>{list.length.toLocaleString()} {list.length===1?'request':'requests'}</strong>}
-      {withinRadius}
-    </div>}
-    {map?<div className="discover-map"><div className="map"><LazyMap points={points} initial={origin} selected={pin||selected?.id} onSelect={point=>setPin(point.id)}/></div>
+    {status}{withinRadius}
+    {map?<div className="split"><div className="map"><LazyMap points={points} initial={origin} selected={pin||selected?.id} onSelect={point=>setPin(point.id)}/></div>
       {selected?<LiveNeedCard need={selected}/>:active?<section className="panel stack"><h2>{active.title}</h2>
         {active.kind==='activity'?<CTA to={'/opportunities/'+active.id}>View activity</CTA>:active.kind==='organisation'?<p>{organisations.data?.find(org=>org.id===active.id)?.description||'Community organisation'}</p>:
         active.kind==='group'?<p>{groups.data?.find(group=>group.id===active.id)?.outstanding} outstanding items</p>:
-        <p>{offers.data?.find(offer=>offer.id===active.id)?.available} available</p>}</section>:empty&&<p className="discover-empty">{empty}</p>}</div>:<>
-      {empty&&<p className="discover-empty">{empty}</p>}
-      {!!list.length&&<div className="discover-feed">{cards}</div>}
-    </>}
+        <p>{offers.data?.find(offer=>offer.id===active.id)?.available} available</p>}</section>:empty&&<p>{empty}</p>}</div>:<div className="cards">{cards}{empty&&<p>{empty}</p>}</div>}
   </div>;
+}
+
+function requestFulfilmentStatus(need:Need){
+  return need.fulfilled?'Fulfilled':need.items.some(item=>item.delivered)?'Partially delivered':
+    need.items.every(item=>item.total>0&&!item.outstanding)?'Fully reserved':need.items.some(item=>item.reserved)?'Partially reserved':'Open';
+}
+
+function isRequestUrgent(need:Need){
+  return need.urgent||need.priority==='urgent';
 }
 
 export function Detail(){
@@ -438,8 +430,7 @@ export function Detail(){
   const need=result.data;
   const ngo=profile?.organisationId;
   const canMatch=ngo&&need&&(!need.organisationId||need.organisationId===ngo);
-  const requestStatus=need?.fulfilled?'Fulfilled':need?.items.some(i=>i.delivered)?'Partially delivered':
-    need?.items.every(i=>i.total>0&&!i.outstanding)?'Fully reserved':need?.items.some(i=>i.reserved)?'Partially reserved':'Open';
+  const requestStatus=need?requestFulfilmentStatus(need):'Open';
   return <><Heading title="Request details" back={profile?.organisationId?'/ngo/requests':'/nearby'}/><Status {...result}/>
     {need&&ngo&&<div className="panel line"><strong>Request status</strong><span>{requestStatus}</span><span>{need.priority||'normal'} priority</span>{canMatch&&need.items.some(i=>i.outstanding>0)&&<a className="btn" href="#smart-matching">Find nearby donors</a>}</div>}
     {need&&ngo&&<NgoRequestAssignments requestId={need.id} open={params.get('view')==='status'} accepted={!!need.organisationId} canAccept={!!canMatch&&!need.organisationId&&!need.fulfilled}/>}
@@ -830,31 +821,77 @@ export function Ngo({section}:{section:'Donations'|'Requests'}){
   const pickups=offers.data?.filter(offer=>offer.delivery!=='personal'&&offer.status!=='collected'&&offer.status!=='delivered');
   const inventory=offers.data?.filter(offer=>offer.organisationId===organisation&&offer.status==='collected');
   const delivered=offers.data?.filter(offer=>offer.organisationId===organisation&&offer.status==='delivered');
-  return <><Heading title={section} sub={organisation?name:undefined} back={false}/><Status {...profile}/>
+  const accessStatus=<><Status {...profile}/>
     {!signedIn&&<CTA to="/signin?next=%2Fngo">Sign in with an organisation account</CTA>}
-    {profile.data&&!organisation&&<p className="notice">This dashboard is available to organisation accounts.</p>}
-    {organisation&&<><div className="ngo-hero"><div><span className="kicker">VERIFIED ORGANISATION</span><h2>{name}</h2><p>Community collections and deliveries</p></div><Art name="ngo-van"/></div>
-      {section==='Requests'&&<div className="toolbar"><Link className="btn" to="/request">Publish an organisation need</Link><Link className="btn" to="/my-requests">My requests</Link></div>}
-      <Status loading={offers.loading||requests.loading} error={offers.error||requests.error||orgResult.error}/>
-      {section==='Requests'?<div className="cards">{requests.data?.map(need=><LiveNeedCard key={need.id} need={need} showStatus/>)}{requests.data?.length===0&&<p>No open requests.</p>}</div>:
-        <div className="split"><section className="panel stack"><h2>Available for pickup</h2>
+    {profile.data&&!organisation&&<p className="notice">This dashboard is available to organisation accounts.</p>}</>;
+
+  const isDonations=section==='Donations';
+
+  return <div className="ngo-dashboard-screen">
+    <Heading title={section} sub={organisation?name:undefined} back={false}/>
+    {accessStatus}
+    {organisation&&<>
+      <div className="ngo-hero"><div><span className="kicker">VERIFIED ORGANISATION</span><h2>{name}</h2><p>Community collections and deliveries</p></div><Art name="ngo-van"/></div>
+      {!isDonations&&<div className="toolbar ngo-requests-tools"><Link className="btn" to="/request">Publish an organisation need</Link><Link className="btn secondary" to="/my-requests">My requests</Link></div>}
+      <Status loading={isDonations?offers.loading:requests.loading} error={(isDonations?offers.error:requests.error)||orgResult.error}/>
+      {isDonations?<div className="split ngo-donations-grid">
+        <section className="ngo-donation-section"><h2>Available for pickup</h2>
           {pickups?.map(offer=><DonationRow key={offer.id} offer={offer} to={'/pickup?offer='+offer.id}/>)}
-          {pickups?.length===0&&<p>No pickup offers to show.</p>}
-        </section><section className="panel stack"><h2>Collected inventory</h2>
+          {pickups?.length===0&&<p className="ngo-donation-empty">No pickup offers to show.</p>}
+        </section>
+        <section className="ngo-donation-section"><h2>Collected inventory</h2>
           {inventory?.map(offer=><DonationRow key={offer.id} offer={offer} to={'/distribution?offer='+offer.id}/>)}
-          {inventory?.length===0&&<p>No collected items to show.</p>}
+          {inventory?.length===0&&<p className="ngo-donation-empty">No collected items to show.</p>}
           {Boolean(delivered?.length)&&<><h2>Delivered donations</h2>{delivered?.map(offer=><DonationRow key={offer.id} offer={offer} to={'/distribution?offer='+offer.id}/>)}</>}
-        </section></div>}
+        </section>
+      </div>:<div className="cards ngo-requests-list">{requests.data?.map(need=><NgoRequestRow key={need.id} need={need}/>)}
+        {requests.data?.length===0&&<p>No open requests.</p>}
+      </div>}
     </>}
-  </>;
+  </div>;
 }
 
 function DonationRow({offer,to}:{offer:Offer;to:string}){
   const photo=useRemote<{url:string}>(offer.hasPhoto?'/offers/'+offer.id+'/photo':null);
-  return <div className="stack"><div className="line">
-    {photo.data?.url&&<Art name={photo.data.url} alt={offer.name} className="thumb"/>}
-    <Row title={(offer.status==='delivered'?offer.total:offer.available)+' '+offer.name.toLowerCase()} detail={offer.location.area+' · '+offer.status} to={to}/>
-  </div><Status error={photo.error}/></div>;
+  const delivered=offer.status==='delivered';
+  const collected=offer.status==='collected';
+  const pending=!delivered&&!collected;
+  const title=(delivered?offer.total:offer.available).toLocaleString('en-IN')+' '+offer.name.toLowerCase();
+  const status=offer.delivery==='drop_off'&&offer.status==='scheduled'?'Drop-off scheduled':stages[stageKeys.indexOf(offer.status)]||offer.status;
+  const action=delivered?'View details':collected?'View inventory':offer.delivery==='drop_off'?'Drop-off details':'Pickup details';
+  return <article className="ngo-donation-row">
+    <div className="ngo-donation-thumb">
+      {photo.data?.url?<Art name={photo.data.url} alt={offer.name}/>:<Package size={24} aria-hidden="true"/>}
+    </div>
+    <div className="ngo-donation-info">
+      <h3>{title}</h3>
+      <p><MapPin size={14} aria-hidden="true"/>{formatLocation(offer.location)}</p>
+      <span className={'ngo-donation-status'+(pending?' pending':'')}>{status}</span>
+    </div>
+    <Link className={'ngo-donation-action'+(pending?' primary':'')} to={to} aria-label={action+' for '+title}>{action}<ArrowUpRight size={15} aria-hidden="true"/></Link>
+    {photo.error&&<div className="ngo-donation-photo-error"><Status error={photo.error}/></div>}
+  </article>;
+}
+
+function NgoRequestRow({need}:{need:Need}){
+  const title=requestTitle(need);
+  const path='/requests/'+need.id;
+  const priority=isRequestUrgent(need)?'Urgent':need.priority==='high'?'High priority':'Normal priority';
+  return <article className="ngo-request-row">
+    <Link className="ngo-request-image" to={path}><Art name={requestImage(need)} alt={title}/></Link>
+    <div className="ngo-request-info">
+      <span className="ngo-request-priority" data-priority={isRequestUrgent(need)?'urgent':need.priority||'normal'}>{priority}</span>
+      <h3><Link to={path}>{title}</Link></h3>
+      <p><MapPin size={14} aria-hidden="true"/>{formatLocation(need.location)}{need.distance!=null&&' · '+need.distance+' km'}</p>
+      <small>{[...new Set(need.items.map(item=>item.category))].join(', ')}</small>
+    </div>
+    <div className="ngo-request-actions">
+      <Link className="ngo-donation-action primary" to={path}>View request <ArrowUpRight size={15} aria-hidden="true"/></Link>
+      <Link className="ngo-donation-action" to={path+'?view=status'}>View status</Link>
+      {need.mine&&<Link className="ngo-donation-action" to={path+'?edit=true'}>Edit request</Link>}
+      <SaveRequest className="ngo-request-save" id={need.id}/>
+    </div>
+  </article>;
 }
 
 export function Pickup(){

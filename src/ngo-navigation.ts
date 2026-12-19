@@ -1,5 +1,5 @@
 import {matchPath} from 'react-router-dom';
-import {Gift,ClipboardList,UserRound,MessageCircle,Sparkles,Heart} from 'lucide-react';
+import {Gift,ClipboardList,MessageCircle,Sparkles,Heart} from 'lucide-react';
 
 export const ngoNav=[
   ['Donations','/ngo',Gift],
@@ -11,13 +11,12 @@ export const ngoMobileNav=[
   ...ngoNav,
   ['Assistant','/ai',Sparkles],
   ['Chats','/chats',MessageCircle],
-  ['Profile','/profile',UserRound],
 ] as const;
 
 const ngoDetailRoutes=[
   '/ngo/grouped-demand','/ngo/smart-matching/*','/pickup','/distribution','/request','/review','/requests/:id',
   '/requests/:id/coordination','/pledge/:id','/my-requests',
-  '/confirm','/chats/:who','/ai/update','/notifications',
+  '/confirm','/chats/:who','/ai/update','/notifications','/profile',
 ];
 
 export function isNgoPage(path:string){

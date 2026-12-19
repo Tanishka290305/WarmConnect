@@ -50,7 +50,7 @@ PAGES = (
     ('organisations', '/opportunities', 'Community organisations', 'organisation organization ngo organisation name ngo list संस्था एनजीओ',
      'Community organisations publish activities and can coordinate donations. Organisation membership enables the restricted NGO portal.'),
     ('ngo', '/ngo', 'Donations', 'ngo organization organisation dashboard donation donations inventory stock pickup collection distribution संगठन संस्था एनजीओ स्टॉक',
-     'The Donations page for organisation members shows available pickups, collected inventory and delivered donations. The main navigation also includes Requests and Community Impact. Use the header icons for profile, chats and notifications, or the assistant button for WarmConnect AI. On mobile, Assistant, Chats and Profile are in the bottom navigation.'),
+     'The Donations page for organisation members shows available pickups, collected inventory and delivered donations. The main navigation also includes Requests and Community Impact. Use the header icons for profile, chats and notifications, or the assistant button for WarmConnect AI. On mobile, Assistant and Chats are in the bottom navigation.'),
     ('ngo', '/ngo/requests', 'Requests', 'ngo organisation requests assigned needs coordinate adopt request help अनुरोध',
      'Organisation members can review community requests, coordinate eligible requests and publish an organisation need from Requests. Open a request to view its assignments and available delivery updates.'),
     ('ngo', '/ngo/requests', 'Smart Matching', 'ngo grouped demand requests area cluster outstanding group समूह जरूरत',

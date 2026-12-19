@@ -1,7 +1,7 @@
 import {type Dispatch, type SetStateAction} from 'react';
 import {Link} from 'react-router-dom';
 import {Heart, MapPin} from 'lucide-react';
-import {Art, Count, Progress} from './shared';
+import {Art, Count} from './shared';
 import {categories, type Item, type Location, type Need, type Resource} from './api';
 import {Status, useAction, useProfile} from './live';
 import PlaceSearch from './PlaceSearch';
@@ -47,14 +47,12 @@ export function progressText(need: Need) {
 
 export function LiveNeedCard({need,showStatus=false}: {need: Need;showStatus?:boolean}) {
   const title = requestTitle(need);
-  const delivered = need.items.reduce((sum, item) => sum + item.delivered, 0);
-  const total = need.items.reduce((sum, item) => sum + item.total, 0);
   const path = '/requests/' + need.id;
   return <article className="need-card"><div className="picture"><Link to={path}><Art name={requestImage(need)} alt={title}/></Link>
     {need.urgent && <span className="urgent">● Urgent</span>}<SaveRequest className="save" id={need.id}/>
   </div><div className="need-copy"><small className="category">{[...new Set(need.items.map(item => item.category))].join(', ')}</small>
     <h3><Link to={path}>{title}</Link></h3><p className="meta"><MapPin size={15}/>{need.location.area}{need.distance != null && ' · ' + need.distance + ' km'}</p>
-    <Progress done={delivered} total={total}/><div className="card-foot"><small>{progressText(need)}</small><Link to={path}>View request ↗</Link>{showStatus&&<Link to={path+'?view=status'}>View status</Link>}</div>{need.mine&&<Link className="inline edit-request-link" to={path+'?edit=true'}>Edit request</Link>}</div>
+    <div className="card-foot"><Link to={path}>View request ↗</Link>{showStatus&&<Link to={path+'?view=status'}>View status</Link>}</div>{need.mine&&<Link className="inline edit-request-link" to={path+'?edit=true'}>Edit request</Link>}</div>
   </article>;
 }
 
