@@ -384,20 +384,29 @@ class Community:
         membership = self.store.get('membership#' + subject) if subject else None
         return membership['organisationId'] if membership else None
 
+    def can_view_collection(self, offer):
+        if offer['donorId'] == self.user.get('sub'):
+            return True
+        organisation = self.organisation_for_user()
+        return bool(organisation and (offer['organisationId'] == organisation or
+                    (offer['organisationId'] is None and offer['delivery'] != 'personal')))
+
     def offer_view(self, offer):
         own = offer['donorId'] == self.user.get('sub')
         value = public(offer, 'donorId', 'location', 'contact', 'instructions', 'photoKey',
                        'messageAt', 'lastMessage', 'lastSender')
         value['location'] = public_location(offer['location'])
         value['mine'] = own
-        if own or (offer['organisationId'] and offer['organisationId'] == self.organisation_for_user()):
-            value.update(location=offer['location'], contact=offer['contact'], instructions=offer['instructions'],
+        if self.can_view_collection(offer):
+            value.update(location=offer['location'], contact=offer.get('contact', ''), instructions=offer.get('instructions', ''),
                          hasPhoto=bool(offer.get('photoKey')))
         return value
 
     def offer_photo(self, identifier):
         offer = self.require('offer', identifier)
-        self.authorise_offer(offer)
+        self.user_id()
+        if not self.can_view_collection(offer):
+            raise Problem(403, 'Only the donor or an eligible organisation can view this donation photo.')
         if not offer.get('photoKey'):
             raise Problem(404, 'This offer has no photo.')
         return {'url': media.photo_url(offer['photoKey'])}

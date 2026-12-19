@@ -106,7 +106,8 @@ class Retrieval:
             self.add(title, path(row) if callable(path) else path, summarize(row))
 
     def guide(self):
-        accessible = [page for page in PAGES if page[0] not in NGO_TOPICS or self.org]
+        accessible = [page for page in PAGES if (page[0] not in NGO_TOPICS or self.org)
+                      and (not self.org or page[1] != '/commitment')]
         current = [page for page in accessible if page[1] == self.path]
         if self.path.startswith(('/requests/', '/pledge/')):
             current = [page for page in accessible if page[1] == ('/ngo/requests' if self.org else '/nearby')]
@@ -186,7 +187,7 @@ class Retrieval:
                     self.service.org_id()
                 row = self.service.view_offer(identifier)
                 self.add('Selected donation', self.path + '?offer=' + identifier, offer_summary(row))
-                if self.path == '/distribution':
+                if self.path == '/distribution' and not self.org:
                     matches = self.service.matches(identifier)
                     self.add('Distribution matches', self.path + '?offer=' + identifier,
                              {'returnedMatches': len(matches), 'resultsMayBeLimited': len(matches) == 100})
@@ -197,7 +198,8 @@ class Retrieval:
                 if not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', identifier):
                     return
                 row = self.service.get_allocation(identifier)
-                self.add('Selected contribution', '/commitment?allocation=' + identifier, allocation_summary(row))
+                path = '/requests/' + row['requestId'] if self.org else '/commitment?allocation=' + identifier
+                self.add('Selected contribution', path, allocation_summary(row))
         except Problem as exc:
             if exc.status not in {403, 404}:
                 raise
@@ -275,12 +277,13 @@ class Retrieval:
 
     def allocations(self):
         rows = self.service.allocations({})
-        self.add('Your commitments', '/commitment',
+        self.add('Request assignments' if self.org else 'Your commitments', '/ngo/requests' if self.org else '/commitment',
                  {'returnedCommitments': len(rows), 'resultsMayBeLimited': len(rows) == 150,
                   'pendingConfirmations': sum(bool(row['canConfirm']) for row in rows),
                   'readyToSubmit': sum(bool(row['canSubmit']) for row in rows),
                   'readyToReceive': sum(bool(row['canReceive']) for row in rows)})
-        self.rows(rows, allocation_summary, 'Your contribution', lambda row: '/commitment?allocation=' + row['id'])
+        self.rows(rows, allocation_summary, 'Your contribution', lambda row: '/requests/' + row['requestId']
+                  if self.org else '/commitment?allocation=' + row['id'])
 
     def activities(self):
         query = {key: value for key, value in self.params.items() if key in {'city', 'category', 'from', 'until'}} if self.path == '/opportunities' else {}

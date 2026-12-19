@@ -85,6 +85,7 @@ function AssistantConversation({page,organisation,compact=false,onNavigate}:{pag
 
 export function VoiceUpdate(){
   const {signedIn}=useLive();
+  const organisation=useProfile().data?.organisationId;
   const {state}=useLocation();
   const incoming=state?.assistant as AssistantReply|undefined;
   const [phrase,setPhrase]=useState<string>(state?.question||'');
@@ -115,7 +116,7 @@ export function VoiceUpdate(){
       <div className="line">Delivered now<Count value={count} max={maximum} onChange={setQuantity}/></div>
       <button className="btn" disabled={action.pending||!count} onClick={async()=>{
         if(await action.run('/allocations/'+current.id,'PATCH',{action:'submit',quantity:count,note:phrase}))
-          go('/commitment?allocation='+current.id);
+          go(organisation?'/requests/'+current.requestId:'/commitment?allocation='+current.id);
       }}>Submit for confirmation <Send size={16}/></button></>}
     </section></div></>;
 }
@@ -398,7 +399,7 @@ export function Notifications(){
     {signedIn&&<><div className="line"><h2>Activity</h2>
       <button className="inline" disabled={unread.length===0} onClick={()=>void markRead()}>{read&&!unread.length?'Messages read':'Mark messages read'}</button></div>
       <Status loading={allocations.loading||conversations.loading} error={error||allocations.error||conversations.error}/>
-      {matches.map(row=><Row key={row.id} to={'/commitment?allocation='+row.id} title={row.quantity+' '+row.item?.name+' reserved'} detail="Smart Matching assignment"/>)}
+      {matches.map(row=><Row key={row.id} to={profile.data?.organisationId?'/requests/'+row.requestId:'/commitment?allocation='+row.id} title={row.quantity+' '+row.item?.name+' reserved'} detail="Smart Matching assignment"/>)}
       {deliveries.map(row=><Row key={row.id} to={'/confirm?allocation='+row.id} title={row.pending+' items awaiting confirmation'} detail={row.item?.name}/>)}
       {unread.map(row=><Row key={row.id} to={'/chats/'+row.id} title={'New message in chat with '+row.title} detail={row.lastMessage}/>)}
       {Boolean(rewards.data?.badges.length)&&<Row to="/rewards" title="View your earned badges"/>}

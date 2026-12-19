@@ -310,6 +310,30 @@ class CoreAPI(unittest.TestCase):
         self.assertIn(request['items'][0]['id'], [match['itemId'] for match in matches])
         self.assertEqual(call('PATCH', path, 'ngo', {'status': 'scheduled'})[0], 200)
 
+    def test_ngo_can_view_uploaded_donation_photo_before_pickup(self):
+        image = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9ZkAAAAASUVORK5CYII=')
+        status, upload = call('POST', '/media/photos/upload', 'donor', {'contentType': 'image/png', 'size': len(image)})
+        self.assertEqual(status, 201)
+        with urlopen(Request(API + upload['url'], data=image, headers=upload['headers'], method='PUT'), timeout=10) as result:
+            self.assertEqual(result.status, 200)
+        data = {'location': LOC, 'contact': 'donor@example.invalid', 'instructions': 'Keep food dry.',
+                'items': [{'category': 'Food', 'name': 'Food', 'quantity': 6}]}
+        status, created = call('POST', '/offers', 'donor', {**data, 'photoKey': upload['key']})
+        self.assertEqual(status, 201)
+        path = '/offers/' + created['offers'][0]['id']
+        status, offer = call('GET', path, 'ngo')
+        self.assertEqual((status, offer['status'], offer['hasPhoto']), (200, 'listed', True))
+        self.assertEqual((offer['location']['address'], offer['contact'], offer['instructions']),
+                         (LOC['address'], data['contact'], data['instructions']))
+        status, photo = call('GET', path + '/photo', 'ngo')
+        self.assertEqual(status, 200)
+        with urlopen(API + photo['url'], timeout=10) as result:
+            self.assertEqual(result.read(), image)
+        self.assertEqual(call('GET', path + '/photo', 'donor-two')[0], 403)
+        status, no_photo = call('POST', '/offers', 'donor', data)
+        self.assertEqual(status, 201)
+        self.assertFalse(call('GET', '/offers/' + no_photo['offers'][0]['id'], 'ngo')[1]['hasPhoto'])
+
     def test_matching_and_ngo_pickup(self):
         _, request = self.create_need(quantity=3)
         data = {'location': LOC, 'availableFrom': when(-1), 'availableUntil': when(24), 'delivery': 'pickup', 'contact': 'donor@example.invalid',

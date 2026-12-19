@@ -371,7 +371,7 @@ function Matcher({ need, item }: { need: Need; item: Item }) {
       </div>
       {success && (
         <p role="status" className="notice">
-          {success} <Link to="/commitment">Track assignments →</Link>
+          {success} <Link to={'/requests/'+need.id}>View request →</Link>
         </p>
       )}
       <Loading {...result} />

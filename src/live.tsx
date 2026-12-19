@@ -19,15 +19,17 @@ const CurrentProfile = createContext<{data?: Profile; error?: string; loading: b
 
 export function LiveProvider({children}: PropsWithChildren) {
   const [signedIn, setSignedIn] = useState(hasSession);
+  const [sessionVersion, setSessionVersion] = useState(0);
   const [version, setVersion] = useState(0);
   const [draft, setDraft] = useState<RequestInput | null>(null);
   const [assistantPage,setAssistantPage]=useState<{path:string;context:string}|null>(null);
   const refresh = useCallback(() => setVersion(value => value + 1), []);
   const syncSession = useCallback(() => {
     setSignedIn(hasSession());
+    setSessionVersion(value => value + 1);
     refresh();
   }, [refresh]);
-  return <Live.Provider value={{signedIn, syncSession, refresh, version, draft, setDraft, assistantPage, setAssistantPage}}><ProfileProvider>{children}</ProfileProvider></Live.Provider>;
+  return <Live.Provider value={{signedIn, syncSession, refresh, version, draft, setDraft, assistantPage, setAssistantPage}}><ProfileProvider key={sessionVersion}>{children}</ProfileProvider></Live.Provider>;
 }
 
 export const useLive = () => useContext(Live);

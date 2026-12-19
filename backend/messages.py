@@ -109,6 +109,10 @@ def thread(service, identifier):
 def send(service, identifier, data, token):
     subject = service.user_id()
     content = text(data, 'text', 1000)
+    if identifier.startswith(OFFER_PREFIX):
+        offer_conversation(service, identifier)
+    else:
+        service.get_allocation(identifier)
 
     def prepare():
         if identifier.startswith(OFFER_PREFIX):

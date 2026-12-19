@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from backend.domain import Problem, record
 from backend.http import routes
@@ -106,6 +107,55 @@ class DonationChatTests(unittest.TestCase):
             with self.assertRaises(Problem) as error:
                 self.call(user, 'GET', '/conversations/offer-unassigned')
             self.assertEqual(error.exception.status, 404)
+
+    def test_chat_lists_and_threads_are_private_after_messages_are_sent(self):
+        other = {**self.store.rows['offer#assigned'], 'id': 'other', 'key': 'offer#other',
+                 'donorId': 'second-donor', 'organisationId': 'org-b'}
+        self.store.write([(other, None)])
+        self.call('donor', 'POST', self.path, {'text': 'Private first donation'})
+        self.call('second-donor', 'POST', '/conversations/offer-other', {'text': 'Private second donation'})
+        for user, own_id, other_id in [('donor', 'offer-assigned', 'offer-other'),
+                                       ('coordinator', 'offer-assigned', 'offer-other'),
+                                       ('second-donor', 'offer-other', 'offer-assigned'),
+                                       ('other-coordinator', 'offer-other', 'offer-assigned')]:
+            self.assertEqual([row['id'] for row in self.call(user, 'GET', '/conversations')], [own_id])
+            for method, suffix in [('GET', ''), ('POST', ''), ('POST', '/read')]:
+                with self.assertRaises(Problem) as error:
+                    self.call(user, method, '/conversations/' + other_id + suffix, {'text': 'Unauthorized'})
+                self.assertEqual(error.exception.status, 404)
+        self.assertEqual(self.call('reporter', 'GET', '/conversations'), [])
+
+    def test_eligible_ngo_can_view_collection_details_and_photo_before_accepting(self):
+        offer = self.store.rows['offer#unassigned']
+        offer['status'] = 'listed'
+        offer['location'] = {**offer['location'], 'address': '123 Collection Street', 'landmark': 'Near the gate'}
+        offer['photoKey'] = 'photos/donor/food.jpg'
+        path = '/offers/unassigned'
+        for user in ('donor', 'coordinator', 'other-coordinator'):
+            details = self.call(user, 'GET', path)
+            self.assertEqual(details['status'], 'listed')
+            self.assertEqual(details['location']['address'], '123 Collection Street')
+            self.assertEqual(details['contact'], 'donor@example.invalid')
+            self.assertEqual(details['instructions'], 'Clean blankets')
+            self.assertTrue(details['hasPhoto'])
+            with patch('backend.media.photo_url', return_value='https://example.invalid/food.jpg') as url:
+                self.assertEqual(self.call(user, 'GET', path + '/photo')['url'], 'https://example.invalid/food.jpg')
+                url.assert_called_once_with(offer['photoKey'])
+        self.assertTrue(next(row for row in self.call('coordinator', 'GET', '/offers') if row['id'] == 'unassigned')['hasPhoto'])
+        with self.assertRaises(Problem) as error:
+            self.call('reporter', 'GET', path + '/photo')
+        self.assertEqual(error.exception.status, 403)
+        self.call('coordinator', 'PATCH', path, {'status': 'scheduled'})
+        with self.assertRaises(Problem) as error:
+            self.call('other-coordinator', 'GET', path + '/photo')
+        self.assertEqual(error.exception.status, 403)
+
+    def test_unattached_donation_has_no_photo(self):
+        details = self.call('coordinator', 'GET', '/offers/assigned')
+        self.assertFalse(details['hasPhoto'])
+        with self.assertRaises(Problem) as error:
+            self.call('coordinator', 'GET', '/offers/assigned/photo')
+        self.assertEqual(error.exception.status, 404)
 
     def test_donor_can_edit_listed_offer_and_must_provide_contact(self):
         location = {'area': 'City centre', 'city': 'Jaipur', 'latitude': 26.9, 'longitude': 75.8}

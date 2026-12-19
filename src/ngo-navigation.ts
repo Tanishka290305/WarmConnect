@@ -17,7 +17,7 @@ export const ngoMobileNav=[
 
 const ngoDetailRoutes=[
   '/ngo/grouped-demand','/ngo/smart-matching/*','/pickup','/distribution','/request','/review','/requests/:id',
-  '/requests/:id/coordination','/pledge/:id','/commitment','/my-requests',
+  '/requests/:id/coordination','/pledge/:id','/my-requests',
   '/confirm','/chats/:who','/ai/update','/notifications',
 ];
 

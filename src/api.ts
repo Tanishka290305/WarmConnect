@@ -347,7 +347,7 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
   }
   let response: Response;
   try {
-    response = await fetch(apiOrigin + path, {method: options.method, headers,
+    response = await fetch(apiOrigin + path, {method: options.method, headers, cache: 'no-store',
       body: options.body === undefined ? undefined : JSON.stringify(options.body), signal: options.signal});
   } catch (error) {
     if (options.signal?.aborted) throw error;

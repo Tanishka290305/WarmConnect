@@ -1,7 +1,7 @@
 import PlaceSearch from './PlaceSearch';
 import {useEffect,useState} from 'react';
 import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
-import {ArrowRight,MapPin,Check,Package,Clock,MessageCircle} from 'lucide-react';
+import {ArrowRight,MapPin,Check,MessageCircle} from 'lucide-react';
 import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput} from './shared';
 import {formatTime,message,uploadMedia,type Allocation,type AssistantReply,type DemandGroup,type Location,type Match,type NearbyOffer,type Need,type Offer,type Opportunity,type Organisation,type RequestInput,type Resource} from './api';
 import {Status,useAction,useAssistantPageContext,useCityCenter,useLive,useNearby,useProfile,useRemote} from './live';
@@ -352,6 +352,7 @@ export function Detail(){
         <EditRequest key={need.id} need={need} close={()=>setParams({})}/>)}
       <Status error={action.error}/>
     </div></div>}
+    {need&&profile?.organisationId&&<NgoRequestAssignments requestId={need.id}/>}
   </>;
 }
 
@@ -483,18 +484,25 @@ export function Donate(){
 const stages=['Donation listed','Accepted by NGO','Pickup scheduled','Collected','Delivered'];
 const stageKeys=['listed','accepted','scheduled','collected','delivered'];
 
+function DonationLifecycle({status}:{status:string}){
+  const stage=stageKeys.indexOf(status);
+  return <section className="stack" aria-label="Donation lifecycle">
+    <h2>Donation lifecycle</h2>
+    <ol className="timeline">{stages.map((label,i)=><li className={i<=stage?'complete':''} aria-current={i===stage?'step':undefined} key={label}><Check size={15}/>{label}</li>)}</ol>
+  </section>;
+}
+
 export function Track(){
   const {signedIn}=useLive();
   const result=useRemote<Offer[]>(signedIn?'/offers?mine=true':null);
   const [params]=useSearchParams();
   const d=result.data?.find(offer=>offer.id===params.get('offer'))||result.data?.[0];
   const photo=useRemote<{url:string}>(d?.hasPhoto?'/offers/'+d.id+'/photo':null);
-  const stage=d?stageKeys.indexOf(d.status):-1;
   return <><Heading title="Track donation" back="/profile"/><Status {...result}/>
     {!signedIn&&<CTA to="/signin?next=%2Fdonations%2Ftrack">Sign in to see your donations</CTA>}
     {result.data?.length===0&&<><p className="notice">You haven’t listed a donation yet.</p><CTA to="/donate">List a donation</CTA></>}
-    {d&&<div className="split"><PhotoPanel image={photo.data?.url||'pickup'} title={d.total+' '+d.name.toLowerCase()} sub={[d.location.area,formatTime(d.availableFrom)].filter(Boolean).join(' · ')}/>
-      <section className="panel stack"><h2>{stages[stage]||d.status}</h2><ol className="timeline">{stages.map((label,i)=><li className={i<=stage?'complete':''} key={label}><Check size={15}/>{label}</li>)}</ol>
+    {d&&<div className="split"><PhotoPanel image={photo.data?.url} title={d.total+' '+d.name.toLowerCase()} sub={[d.location.area,formatTime(d.availableFrom)].filter(Boolean).join(' · ')}/>
+      <section className="panel stack"><DonationLifecycle status={d.status}/><Status error={photo.error}/>
         <p>{d.available} available of {d.total}</p>
         {d.contact&&<div className="fact"><b>Private contact</b>{d.contact}</div>}
         {d.instructions&&<p>{d.instructions}</p>}
@@ -565,12 +573,13 @@ function PledgeForm({need}:{need:Need}){
   const [count,setCount]=useState(1);
   const action=useAction();
   const go=useNavigate();
+  const organisation=useProfile().data?.organisationId;
   const remaining=item?.outstanding||0;
   const quantity=Math.min(count,remaining);
   async function submit(){
     if(!item)return;
     const saved=await action.run<{allocations:Allocation[]}>('/allocations','POST',{itemId:item.id,quantity});
-    if(saved?.allocations.length)go('/commitment?allocation='+saved.allocations[0].id);
+    if(saved?.allocations.length)go(organisation?'/requests/'+need.id:'/commitment?allocation='+saved.allocations[0].id);
   }
   return <><Heading title="Your contribution" back={'/requests/'+need.id}/><div className="split"><PhotoPanel image={requestImage(need)} title={requestTitle(need)} sub={item?item.delivered+' of '+item.total+' delivered':undefined}/><section className="panel stack">
     <h2>How much can you bring?</h2>
@@ -599,12 +608,30 @@ export function Commitment(){
 
 function CommitmentPanel({allocation}:{allocation:Allocation}){
   const result=useRemote<Need>('/requests/'+allocation.requestId);
-  const action=useAction();
   const item=result.data?.items.find(value=>value.id===allocation.itemId);
-  const remaining=allocation.received>0?Math.min(allocation.reserved,allocation.received):allocation.reserved;
-  const [count,setCount]=useState(1);
   return <><Status {...result}/>{item&&<div className="split"><PhotoPanel image="deliver" title={'You pledged '+allocation.quantity+' '+item.name.toLowerCase()} sub={[result.data?.location.area,formatTime(allocation.deliveryTime)].filter(Boolean).join(' · ')}/><div className="panel stack">
     <Row to={'/requests/'+allocation.requestId+'/coordination'} title="Contact reporter"/>
+    <ContributionActions allocation={allocation}/>
+  </div></div>}</>;
+}
+
+function NgoRequestAssignments({requestId}:{requestId:string}){
+  const result=useRemote<Allocation[]>('/allocations?requestId='+encodeURIComponent(requestId));
+  const allocations=result.data?.filter(item=>item.requestId===requestId&&(item.coordinator||item.mine))||[];
+  return <><Status {...result}/>{allocations.length>0&&<section className="panel stack request-assignments">
+    <h2>Request assignments</h2>
+    {allocations.map(allocation=><div className="stack" key={allocation.id}>
+      <div className="fact"><b>{allocation.quantity} {allocation.item?.name}</b><span>{allocation.status.replaceAll('_',' ')}</span></div>
+      <ContributionActions allocation={allocation}/>
+    </div>)}
+  </section>}</>;
+}
+
+function ContributionActions({allocation}:{allocation:Allocation}){
+  const action=useAction();
+  const remaining=allocation.received>0?Math.min(allocation.reserved,allocation.received):allocation.reserved;
+  const [count,setCount]=useState(1);
+  return <>
     <Row to={'/chats/'+allocation.id} title="Message about this contribution"/>
     <h2>Update delivery</h2><p>{allocation.delivered} confirmed of {allocation.quantity} pledged</p>
     {allocation.pending>0&&<p className="notice">{allocation.pending} awaiting confirmation.</p>}
@@ -616,7 +643,7 @@ function CommitmentPanel({allocation}:{allocation:Allocation}){
     {allocation.canReceive&&<button className="btn secondary" disabled={action.pending} onClick={()=>void action.run('/allocations/'+allocation.id,'PATCH',{action:'receive',quantity:Math.min(count,allocation.reserved-allocation.pending-allocation.received)})}>Mark received</button>}
     {allocation.canCancel&&<button className="inline" disabled={action.pending} onClick={()=>void action.run('/allocations/'+allocation.id,'PATCH',{action:'cancel'})}>Cancel remaining pledge</button>}
     <Status error={action.error}/>
-  </div></div>}</>;
+  </>;
 }
 
 export function Ngo({section}:{section:'Donations'|'Requests'}){
@@ -630,23 +657,32 @@ export function Ngo({section}:{section:'Donations'|'Requests'}){
   const requests=useRemote<Need[]>(organisation&&section==='Requests'?'/requests':null);
   const pickups=offers.data?.filter(offer=>offer.delivery!=='personal'&&offer.status!=='collected'&&offer.status!=='delivered');
   const inventory=offers.data?.filter(offer=>offer.organisationId===organisation&&offer.status==='collected');
+  const delivered=offers.data?.filter(offer=>offer.organisationId===organisation&&offer.status==='delivered');
   return <><Heading title={section} sub={organisation?name:undefined} back={false}/><Status {...profile}/>
     {!signedIn&&<CTA to="/signin?next=%2Fngo">Sign in with an organisation account</CTA>}
     {profile.data&&!organisation&&<p className="notice">This dashboard is available to organisation accounts.</p>}
     {organisation&&<><div className="ngo-hero"><div><span className="kicker">VERIFIED ORGANISATION</span><h2>{name}</h2><p>Community collections and deliveries</p></div><Art name="ngo-van"/></div>
-      {section==='Donations'&&<div className="toolbar"><Link className="inline" to="/commitment">Active assistance</Link></div>}
       {section==='Requests'&&<div className="toolbar"><Link className="btn" to="/request">Publish an organisation need</Link><Link className="btn" to="/my-requests">My requests</Link></div>}
       <Status loading={offers.loading||requests.loading} error={offers.error||requests.error||orgResult.error}/>
       {section==='Requests'?<div className="cards">{requests.data?.map(need=><LiveNeedCard key={need.id} need={need}/>)}</div>:
         <div className="split"><section className="panel stack"><h2>Available for pickup</h2>
-          {pickups?.map(offer=><div className="line" key={offer.id}><Art name="pickup" className="thumb"/><Row title={offer.available+' '+offer.name.toLowerCase()} detail={offer.location.area+' · '+offer.status} to={'/pickup?offer='+offer.id}/></div>)}
+          {pickups?.map(offer=><DonationRow key={offer.id} offer={offer} to={'/pickup?offer='+offer.id}/>)}
           {pickups?.length===0&&<p>No pickup offers to show.</p>}
         </section><section className="panel stack"><h2>Collected inventory</h2>
-          {inventory?.map(offer=><div className="line" key={offer.id}><Art name="pickup" className="thumb"/><Row title={offer.available+' '+offer.name.toLowerCase()} detail={offer.location.area+' · '+offer.status} to={'/distribution?offer='+offer.id}/></div>)}
+          {inventory?.map(offer=><DonationRow key={offer.id} offer={offer} to={'/distribution?offer='+offer.id}/>)}
           {inventory?.length===0&&<p>No collected items to show.</p>}
+          {Boolean(delivered?.length)&&<><h2>Delivered donations</h2>{delivered?.map(offer=><DonationRow key={offer.id} offer={offer} to={'/distribution?offer='+offer.id}/>)}</>}
         </section></div>}
     </>}
   </>;
+}
+
+function DonationRow({offer,to}:{offer:Offer;to:string}){
+  const photo=useRemote<{url:string}>(offer.hasPhoto?'/offers/'+offer.id+'/photo':null);
+  return <div className="stack"><div className="line">
+    {photo.data?.url&&<Art name={photo.data.url} alt={offer.name} className="thumb"/>}
+    <Row title={(offer.status==='delivered'?offer.total:offer.available)+' '+offer.name.toLowerCase()} detail={offer.location.area+' · '+offer.status} to={to}/>
+  </div><Status error={photo.error}/></div>;
 }
 
 export function Pickup(){
@@ -660,14 +696,20 @@ export function Pickup(){
   const canCollect=d?.status==='scheduled'&&d.organisationId===org;
   const canAccept=d&&['accepted','listed'].includes(d.status)&&org;
   return <><Heading title="Pickup details" back="/ngo"/><Status {...result}/>{!id&&<CTA to="/ngo">Choose a pickup</CTA>}
-    {d&&<div className="split"><PhotoPanel image={photo.data?.url||'pickup'} title={d.total+' '+d.name.toLowerCase()} sub={d.condition||undefined}/><div className="panel stack">
-      <h2>Collection details</h2><div className="fact"><Package/>{d.status}</div><div className="fact"><MapPin/>{formatLocation(d.location)}</div>{(d.availableFrom||d.availableUntil)&&<div className="fact"><Clock/>{[formatTime(d.availableFrom),formatTime(d.availableUntil)].filter(Boolean).join(' – ')}</div>}
-      {d.location.address&&<div className="fact">{d.location.address}</div>}{d.contact&&<div className="fact">{d.contact}</div>}
-      {d.instructions&&<p className="notice">{d.instructions}</p>}
+    {d&&<div className="split"><div className="stack"><PhotoPanel image={photo.data?.url} title={d.total+' '+d.name.toLowerCase()} sub={d.condition||undefined}/><Status error={photo.error}/></div><div className="panel stack collection-details">
+      <h2>Collection details</h2>
+      <div className="fact"><b>Status</b><span>{stages[stageKeys.indexOf(d.status)]||d.status}</span></div>
+      <div className="fact"><b>Pickup address</b><span>{formatLocation(d.location,true)}</span></div>
+      {d.location.landmark&&<div className="fact"><b>Landmark</b><span>{d.location.landmark}</span></div>}
+      <div className="fact"><b>Collection time</b><span>{[formatTime(d.availableFrom),formatTime(d.availableUntil)].filter(Boolean).join(' – ')||'To be coordinated'}</span></div>
+      <div className="fact"><b>Donor contact</b><span>{d.contact||'No contact provided'}</span></div>
+      {d.instructions&&<><h3>Additional information</h3><p>{d.instructions}</p></>}
+      {d.organisationId===org&&<Link className="btn secondary" to={'/chats/offer-'+d.id}><MessageCircle size={17}/>Chat with donor</Link>}
       {canAccept&&<button className="btn" disabled={action.pending} onClick={()=>void action.run('/offers/'+d.id,'PATCH',{status:'scheduled'})}>{d.delivery==='drop_off'?'Accept drop-off':'Accept pickup'}</button>}
       {canCollect&&<button className="btn" disabled={action.pending} onClick={()=>void action.run('/offers/'+d.id,'PATCH',{status:'collected'})}>{d.delivery==='drop_off'?'Mark received':'Mark collected'}</button>}
       {d.status==='collected'&&<CTA to={'/distribution?offer='+d.id}>Plan distribution</CTA>}
       <Status error={action.error}/>
+      <DonationLifecycle status={d.status}/>
     </div></div>}
   </>;
 }
@@ -677,13 +719,14 @@ export function Distribution(){
   const [params]=useSearchParams();
   const id=params.get('offer');
   const offer=useRemote<Offer>(id?'/offers/'+encodeURIComponent(id):null);
-  const matches=useRemote<Match[]>(id?'/offers/'+encodeURIComponent(id)+'/matches':null);
-  return <><Heading title="Plan distribution" back={profile?.organisationId?'/ngo':'/offer'} sub={offer.data?offer.data.available+' '+offer.data.name+' available for allocation.':undefined}/>
+  const matches=useRemote<Match[]>(id&&profile&&!profile.organisationId?'/offers/'+encodeURIComponent(id)+'/matches':null);
+  return <><Heading title={profile?.organisationId?'Donation details':'Plan distribution'} back={profile?.organisationId?'/ngo':'/offer'} sub={offer.data?offer.data.available+' '+offer.data.name+' available for allocation.':undefined}/>
     {!id&&<CTA to={profile?.organisationId?'/ngo':'/donations/track'}>Choose a donation</CTA>}
     <Status loading={offer.loading||matches.loading} error={offer.error||matches.error}/>
     {offer.data&&<div className="stack">
       <DistributionDonation offer={offer.data}/>
-      {matches.data&&<MatchPlan key={offer.data.id} offer={offer.data} matches={matches.data}/>}
+      {profile?.organisationId&&<section className="panel stack"><DonationLifecycle status={offer.data.status}/>{offer.data.status==='collected'&&offer.data.available>0&&<CTA to="/ngo/smart-matching">Assign supplies to requests</CTA>}</section>}
+      {!profile?.organisationId&&matches.data&&<MatchPlan key={offer.data.id} offer={offer.data} matches={matches.data}/>}
     </div>}
   </>;
 }
@@ -696,7 +739,8 @@ function DistributionDonation({offer}:{offer:Offer}){
   else if(contact&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact))contactHref='mailto:'+contact;
   return <div className="split">
     <section className="panel stack"><h2>Donation details</h2>
-      <div className="match"><Art name={photo.data?.url||'pickup'} alt={offer.name}/><div><h3>{offer.name}</h3><p>{offer.category}</p><p>{offer.available} available of {offer.total} donated</p></div></div>
+      <div className="match">{photo.data?.url&&<Art name={photo.data.url} alt={offer.name}/>}<div><h3>{offer.name}</h3><p>{offer.category}</p><p>{offer.available} available of {offer.total} donated</p></div></div>
+      <Status error={photo.error}/>
       {offer.condition&&<div className="fact"><b>Condition</b>{offer.condition}</div>}
       {offer.specifications&&<p>{offer.specifications}</p>}
       {offer.instructions&&<><h3>Additional information</h3><p>{offer.instructions}</p></>}
