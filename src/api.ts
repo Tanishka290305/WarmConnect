@@ -113,6 +113,7 @@ export type AssistantReply = {
   intent:'request'|'offer'|'nearby'|'volunteer'|'delivery'|'answer';
   message:string; category:string; quantity:number|null; draft:Extraction|null;
   sources?: {id:string; title:string; path:string; kind:'guide'|'live'}[];
+  links?: {label:string; path:string}[];
   dataAsOf?:string;
 };
 

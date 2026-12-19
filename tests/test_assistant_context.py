@@ -72,3 +72,42 @@ class AssistantContextTests(unittest.TestCase):
                 patch.object(ai, 'converse', return_value=json.dumps(model)):
             result = ai.assistant({'text': 'Question'}, {'sub': 'donor-a'})
         self.assertEqual(result['sources'], [{'id': '1', 'title': 'Your profile', 'kind': 'live', 'path': '/profile'}])
+
+    def test_reply_survives_a_loose_draft_and_links_only_retrieved_paths(self):
+        model = {'intent': 'offer', 'message': 'You can list blankets or help a nearby request.',
+                 'draft': {'locationHint': None, 'items': [{'category': 'Blankets', 'name': 'Blanket',
+                                                             'specifications': {}}]},
+                 'citations': ['2'], 'links': ['2', '999', '1', '2']}
+        sources = [{'id': '1', 'title': 'Offer help', 'label': 'Offer help', 'kind': 'guide', 'path': '/offer', 'data': ''},
+                   {'id': '2', 'title': 'Community request', 'label': 'Blanket needed in Test locality',
+                    'kind': 'live', 'path': '/requests/request-a', 'data': {}}]
+        fenced = 'Here is the answer:\n```json\n' + json.dumps(model) + '\n```'
+        with patch.object(ai, 'store'), patch.object(ai, 'retrieve', return_value=('Question', [], sources)), \
+                patch.object(ai, 'converse', return_value=fenced):
+            result = ai.assistant({'text': 'Question'}, {'sub': 'donor-a'})
+        self.assertEqual(result['message'], model['message'])
+        self.assertEqual(result['draft']['items'][0]['category'], 'Blankets')
+        self.assertEqual(result['links'], [{'label': 'Blanket needed in Test locality', 'path': '/requests/request-a'},
+                                           {'label': 'Offer help', 'path': '/offer'}])
+
+    def test_plain_text_model_reply_is_still_shown(self):
+        with patch.object(ai, 'store'), patch.object(ai, 'retrieve', return_value=('Hi', [], [])), \
+                patch.object(ai, 'converse', return_value='Hello! How can I help you today?'):
+            result = ai.assistant({'text': 'Hi'}, {'sub': 'donor-a'})
+        self.assertEqual((result['intent'], result['message'], result['links']), ('answer', 'Hello! How can I help you today?', []))
+
+    def test_donor_with_a_typo_sees_matching_open_requests_in_their_city(self):
+        location = {'city': 'Jaipur', 'area': 'Malviya Nagar', 'latitude': 26.85, 'longitude': 75.81, 'address': 'Private'}
+        rows = [record('profile', id='donor-c', name='Donor', city='Jaipur', saved=[], preferences={}),
+                record('request', id='need-1', reporterId='someone', beneficiary='Someone else', description='Cold night',
+                       location=location, contact='x', itemIds=['line-1'], organisationId=None, urgent=False,
+                       createdAt=datetime.now(timezone.utc).isoformat()),
+                record('item', id='line-1', requestId='need-1', category='Blankets', name='Blanket', total=2,
+                       outstanding=2, reserved=0, received=0, delivered=0)]
+        database = ReadOnlyFixture(list(self.database.rows.values()) + rows)
+        _, _, sources = retrieve(database, {'sub': 'donor-c'}, {'text': 'i want to donate balnkets', 'page': '/ai'})
+        requests = [row for row in sources if row['path'] == '/requests/need-1']
+        self.assertEqual(requests[0]['label'], 'Blanket needed in Malviya Nagar')
+        summary = next(row for row in sources if row['title'] == 'Nearby requests summary')
+        self.assertEqual((summary['path'], summary['label']), ('/nearby?category=Blankets', 'See all requests for blankets in Jaipur'))
+        self.assertNotIn('Private', json.dumps(sources, default=json_value))

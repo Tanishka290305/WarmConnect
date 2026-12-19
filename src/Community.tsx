@@ -32,7 +32,7 @@ export function AssistantPopup({page,close}:{page:string;close:()=>void}){
   </aside>;
 }
 
-type AssistantTurn={question:string;reply?:AssistantReply};
+type AssistantTurn={question:string;reply?:AssistantReply;failed?:boolean};
 const assistantChatLifetime=60*60*1000;
 
 function readAssistantChat(key:string):AssistantTurn[]{
@@ -83,9 +83,20 @@ function AssistantConversation({page,organisation,accountId,compact=false,back,o
     if(action.pending||!action.requireSignIn()||!value.trim())return;
     setQuestion('');
     const history=turns.flatMap(turn=>turn.reply?[{question:turn.question.slice(0,1000),answer:turn.reply.message.slice(0,1200)}]:[]).slice(-6);
-    setTurns(previous=>[...previous,{question:value}]);
+    setTurns(previous=>[...previous.filter(turn=>!turn.failed),{question:value}]);
     const result=await action.run<AssistantReply>('/ai/assistant','POST',{text:value,page,history},false);
-    if(result)setTurns(previous=>previous.map((turn,index)=>index===previous.length-1?{...turn,reply:result}:turn));
+    setTurns(previous=>previous.map((turn,index)=>index===previous.length-1?(result?{...turn,reply:result}:{...turn,failed:true}):turn));
+  }
+  // The suggested next step for the reply's intent comes first, then the pages the assistant picked.
+  function replyLinks(reply:AssistantReply,question:string){
+    const intent=linkFor(reply);
+    const links=[...(intent?[{path:intent[0],label:intent[1],state:{assistant:reply,question}}]:[]),...(reply.links||[]).map(item=>({...item,state:undefined}))];
+    const seen=new Set<string>();
+    return links.filter(item=>{
+      const base=item.path.split('?')[0];
+      if(seen.has(base)||(organisation&&!isNgoPage(item.path)))return false;
+      seen.add(base);return true;
+    }).slice(0,4);
   }
   const Title=compact?'h2':'h1';
   return <section className="assistant-chat" aria-label="Assistant conversation">
@@ -105,19 +116,21 @@ function AssistantConversation({page,organisation,accountId,compact=false,back,o
       </div>}
       {turns.map((turn,index)=>{
         const reply=turn.reply;
-        const suggestedLink=reply&&linkFor(reply);
-        const link=suggestedLink&&(!organisation||isNgoPage(suggestedLink[0]))?suggestedLink:undefined;
+        const last=index===turns.length-1;
         return <div className="assistant-turn" key={index}><div className="bubble out">{turn.question}</div>
           {reply&&<div className="assistant-message"><AssistantAvatar/><div className="assistant-response">
             <div className="bubble assistant-answer">{reply.message}{reply.draft?.questions.map(item=><p key={item}>{item}</p>)}</div>
-            {link&&<Link to={link[0]} state={{assistant:reply,question:turn.question}} className="assistant-prompt" onClick={onNavigate}>{link[1]}</Link>}
+            {replyLinks(reply,turn.question).map(item=><Link key={item.path} to={item.path} state={item.state} className="assistant-prompt assistant-link" onClick={onNavigate}>{item.label}<ArrowUpRight size={14} aria-hidden="true"/></Link>)}
+          </div></div>}
+          {turn.failed&&<div className="assistant-message"><AssistantAvatar/><div className="assistant-response">
+            <div className="bubble assistant-answer"><span className="error-text">{(last&&action.error)||'I couldn’t answer that just now.'}</span></div>
+            {last&&<button type="button" className="assistant-prompt" disabled={action.pending} onClick={()=>void ask(turn.question)}>Try again</button>}
           </div></div>}
         </div>;
       })}
       {action.pending&&<div className="assistant-message" role="status"><AssistantAvatar/><div className="bubble assistant-thinking">Looking up your information…</div></div>}
     </div>
     <div className="assistant-chat-footer">
-      <Status error={action.error}/>
       <form className="assistant-composer" onSubmit={event=>{event.preventDefault();void ask(question.trim())}}>
         <input ref={inputRef} aria-label="Ask WarmConnect" placeholder="Ask WarmConnect…" value={question} maxLength={1000} onChange={event=>setQuestion(event.target.value)}/>
         <VoiceInput key={voiceKey} iconOnly onText={value=>setQuestion(previous=>[previous.trim(),value].filter(Boolean).join(' ').slice(0,1000))}/>

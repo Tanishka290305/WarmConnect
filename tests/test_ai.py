@@ -16,10 +16,30 @@ class AIExtraction(unittest.TestCase):
         fenced = '\n'.join(('\x60\x60\x60json', json.dumps(answer), '\x60\x60\x60'))
         self.assertEqual(parse_extraction(fenced, 'request'), answer)
 
-    def test_rejects_invalid_model_output(self):
+    def test_rejects_output_that_is_not_a_draft(self):
         with self.assertRaises(Problem) as problem:
-            parse_extraction('{"items":[{"category":"Blankets","name":"Blanket","quantity":-4}]}', 'request')
+            parse_extraction('Sorry, I cannot help with that.', 'request')
         self.assertEqual(problem.exception.status, 502)
+
+    def test_invalid_quantity_becomes_unknown(self):
+        draft = parse_extraction('{"items":[{"category":"Blankets","name":"Blanket","quantity":-4}]}', 'request')
+        self.assertEqual(draft['items'][0]['quantity'], None)
+
+    def test_null_and_object_fields_from_the_model_do_not_discard_the_draft(self):
+        # This is the reply Bedrock returned for "how can i donate blankets".
+        answer = {'summary': 'Donation of blankets', 'questions': None, 'beneficiary': None, 'locationHint': None,
+                  'items': [{'category': 'Blankets', 'name': 'Blankets', 'quantity': None, 'specifications': {}},
+                            {'category': 'Blanket', 'name': None, 'quantity': '3'},
+                            {'category': 'Spaceships', 'name': 'Rocket', 'quantity': 1}]}
+        draft = parse_extraction(json.dumps(answer), 'offer')
+        self.assertEqual(draft['items'], [
+            {'category': 'Blankets', 'name': 'Blankets', 'quantity': None, 'specifications': ''},
+            {'category': 'Blankets', 'name': 'Blankets', 'quantity': None, 'specifications': ''}])
+        self.assertEqual((draft['locationHint'], draft['beneficiary']), ('', ''))
+
+    def test_hindi_item_names_fall_back_to_the_english_category(self):
+        draft = parse_extraction(json.dumps({'items': [{'category': 'Blankets', 'name': 'कंबल', 'quantity': 4}]}), 'offer')
+        self.assertEqual(draft['items'][0]['name'], 'Blankets')
 
     def test_animal_context_overrides_generic_bedding_category(self):
         answer = {'beneficiary': 'Animal', 'urgent': True, 'beneficiaryCount': 3,
