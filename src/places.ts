@@ -45,6 +45,44 @@ export function reversePlace(point: Coordinates, signal: AbortSignal) {
   return api<Location>('/places/reverse', {method: 'POST', body: point, signal});
 }
 
+export function readCurrentPosition(signal: AbortSignal): Promise<Coordinates> {
+  signal.throwIfAborted();
+  const gps = navigator.geolocation;
+  if (!gps) return Promise.reject(new Error('Location access is unavailable. Search for a place instead.'));
+  return new Promise((resolve, reject) => {
+    let watch: number | undefined;
+    let coarseReading = false;
+    const timeout = window.setTimeout(() => {
+      stop();
+      reject(new Error(coarseReading
+        ? 'Your device location is too approximate. Try again or search for a place.'
+        : 'Could not get your current location. Try again or search for a place.'));
+    }, 12000);
+    function stop() {
+      window.clearTimeout(timeout);
+      if (watch !== undefined) gps.clearWatch(watch);
+      signal.removeEventListener('abort', cancel);
+    }
+    function cancel() {
+      stop();
+      reject(signal.reason);
+    }
+    signal.addEventListener('abort', cancel, {once: true});
+    watch = gps.watchPosition(({coords}) => {
+      if (!(coords.accuracy <= 100)) {
+        coarseReading = true;
+        return;
+      }
+      stop();
+      resolve({latitude: coords.latitude, longitude: coords.longitude});
+    }, failure => {
+      if (failure.code !== 1) return;
+      stop();
+      reject(new Error('Location permission was denied. Allow it in your browser or search for a place.'));
+    }, {enableHighAccuracy: true, maximumAge: 0, timeout: 12000});
+  });
+}
+
 export async function findCity(city: string, signal: AbortSignal) {
   const results = await searchPlaces(city, signal);
   const name = city.split(',')[0].trim().toLowerCase();

@@ -5,10 +5,12 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
-from .domain import Problem, coordinates, text
+from .domain import Problem, coordinates, distance, text
 
 
 logger = logging.getLogger(__name__)
+GPS_ADDRESS_RADIUS_METRES = 150
+GPS_ADDRESS_TYPES = ('PointAddress', 'InterpolatedAddress', 'Street')
 
 
 @lru_cache(maxsize=1)
@@ -54,13 +56,23 @@ def resolve(query):
 def reverse(data):
     point = coordinates(data)
     result = lookup('reverse_geocode', QueryPosition=[float(point['longitude']), float(point['latitude'])],
-                    QueryRadius=1000, MaxResults=5, IntendedUse='Storage')
+                    QueryRadius=GPS_ADDRESS_RADIUS_METRES, MaxResults=5,
+                    Filter={'IncludePlaceTypes': list(GPS_ADDRESS_TYPES)}, IntendedUse='Storage')
+    matches = []
     for item in result.get('ResultItems', []):
+        if item.get('PlaceType') not in GPS_ADDRESS_TYPES:
+            continue
         try:
-            return mapped_location(item)
+            place = mapped_location(item)
         except Problem as exc:
             if exc.status != 422:
                 raise
+            continue
+        metres = distance(point, place) * 1000
+        if metres <= GPS_ADDRESS_RADIUS_METRES:
+            matches.append((metres, place))
+    if matches:
+        return {**min(matches, key=lambda match: match[0])[1], **point}
     raise Problem(422, 'No usable address was found near your location. Search for an area or landmark.')
 
 

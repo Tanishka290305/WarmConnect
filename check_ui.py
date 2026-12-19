@@ -111,8 +111,8 @@ def verify_place_failure(browser):
 
 
 def verify_current_location(browser):
-    page = browser.new_page(viewport={'width': 390, 'height': 844},
-                            geolocation={'latitude': PLACE['latitude'], 'longitude': PLACE['longitude']},
+    page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True,
+                            geolocation={'latitude': PLACE['latitude'], 'longitude': PLACE['longitude'], 'accuracy': 12},
                             permissions=['geolocation'])
 
     def reverse(route):
@@ -126,7 +126,12 @@ def verify_current_location(browser):
     current = page.get_by_role('button', name='Use my current location', exact=True)
     expect(current).to_have_count(0)
     page.get_by_role('textbox', name='Location', exact=True).click()
-    current.click()
+    current.tap()
+    expect(page.get_by_text(PLACE_LABEL, exact=True)).to_be_visible()
+    page.get_by_role('button',name='Change',exact=True).click()
+    expect(page.get_by_text('Location data sources', exact=True)).to_have_count(0)
+    expect(page.get_by_role('button', name='Keep selected location', exact=True)).to_have_count(0)
+    page.get_by_role('textbox', name='Location', exact=True).press('Escape')
     expect(page.get_by_text(PLACE_LABEL, exact=True)).to_be_visible()
     page.get_by_role('button',name='Change',exact=True).click()
     pick_location(page)

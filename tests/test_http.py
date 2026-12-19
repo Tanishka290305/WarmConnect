@@ -9,17 +9,36 @@ class ReversePlaces(unittest.TestCase):
     @patch('backend.places.lookup')
     @patch('backend.http.store')
     def test_current_position_resolves_to_an_indian_address_without_database_access(self, store, lookup):
-        lookup.return_value = {'ResultItems': [{'Address': {'Country': {'Code3': 'IND'},
-            'Locality': 'Jaipur', 'Region': {'Name': 'Rajasthan'}, 'SubDistrict': 'Sitapura',
-            'Label': 'Sitapura, Jaipur, Rajasthan'}, 'Position': [75.83, 26.78]}]}
+        address = {'Country': {'Code3': 'IND'}, 'Locality': 'Jaipur', 'Region': {'Name': 'Rajasthan'},
+                   'SubDistrict': 'Sitapura'}
+        lookup.return_value = {'ResultItems': [
+            {'PlaceType': 'PointOfInterest', 'Address': {**address, 'Label': 'Nearby business'},
+             'Position': [75.83001, 26.78]},
+            {'PlaceType': 'Street', 'Address': {**address, 'Label': 'Faraway road'},
+             'Position': [75.84, 26.78]},
+            {'PlaceType': 'Street', 'Address': {**address, 'Label': 'Tonk Road, Sitapura, Jaipur'},
+             'Position': [75.8302, 26.78]},
+        ]}
         event = {'rawPath': '/places/reverse', 'requestContext': {'http': {'method': 'POST'}},
                  'body': json.dumps({'latitude': 26.78, 'longitude': 75.83})}
         result = core_handler(event, None)
         self.assertEqual(result['statusCode'], 200)
-        self.assertEqual(json.loads(result['body'])['city'], 'Jaipur')
+        place = json.loads(result['body'])
+        self.assertEqual((place['city'], place['address']), ('Jaipur', 'Tonk Road, Sitapura, Jaipur'))
+        self.assertEqual((place['longitude'], place['latitude']), (75.83, 26.78))
         lookup.assert_called_once_with('reverse_geocode', QueryPosition=[75.83, 26.78],
-                                       QueryRadius=1000, MaxResults=5, IntendedUse='Storage')
+                                       QueryRadius=150, MaxResults=5,
+                                       Filter={'IncludePlaceTypes': ['PointAddress', 'InterpolatedAddress', 'Street']},
+                                       IntendedUse='Storage')
         store.assert_not_called()
+
+    @patch('backend.places.lookup', return_value={'ResultItems': []})
+    def test_no_close_address_offers_search_fallback(self, _lookup):
+        event = {'rawPath': '/places/reverse', 'requestContext': {'http': {'method': 'POST'}},
+                 'body': json.dumps({'latitude': 26.78, 'longitude': 75.83})}
+        result = core_handler(event, None)
+        self.assertEqual(result['statusCode'], 422)
+        self.assertIn('Search for an area or landmark', json.loads(result['body'])['message'])
 
 
 class CrossOriginPreflight(unittest.TestCase):

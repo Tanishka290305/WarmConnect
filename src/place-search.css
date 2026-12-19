@@ -27,3 +27,10 @@
 .place-selected { border: 1px solid var(--line); border-radius: 10px; justify-content: space-between; }
 .place-selected span { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .place-search svg { flex: none; }
+.location-credits {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

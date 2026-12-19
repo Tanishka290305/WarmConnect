@@ -1,7 +1,7 @@
 import {useEffect, useId, useRef, useState} from 'react';
 import {LocateFixed, MapPin} from 'lucide-react';
 import {message, type Location} from './api';
-import {getPlace, reversePlace, searchPlaces, type PlaceSuggestion} from './places';
+import {getPlace, readCurrentPosition, reversePlace, searchPlaces, type PlaceSuggestion} from './places';
 import './place-search.css';
 
 export default function PlaceSearch({label = 'Location', selected, initialQuery = '', onSelect}: {
@@ -91,19 +91,27 @@ export default function PlaceSearch({label = 'Location', selected, initialQuery 
 
   function useCurrentLocation() {
     void select(async signal => {
-      if (!navigator.geolocation) throw new Error('Location access is unavailable. Search for a place instead.');
-      const position = await new Promise<GeolocationPosition>((resolve, reject) => {
-        navigator.geolocation.getCurrentPosition(resolve, failure => reject(new Error(
-          failure.code === 1 ? 'Location permission was denied. Allow it in your browser or search for a place.'
-            : 'Could not get your current location. Try again or search for a place.',
-        )), {enableHighAccuracy: true, timeout: 12000, maximumAge: 0});
-      });
-      return reversePlace({latitude: position.coords.latitude, longitude: position.coords.longitude}, signal);
+      const point = await readCurrentPosition(signal);
+      signal.throwIfAborted();
+      return reversePlace(point, signal);
     }, 'Finding your current location...');
   }
 
+  function closeEditor() {
+    request.current?.abort();
+    setSelecting(false);
+    setFocused(false);
+    setEditing(false);
+    setQuery('');
+    setSuggestions([]);
+    setError('');
+    setStatus('');
+  }
+
   return <div className="place-search" onBlur={event => {
-    if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+    if (event.currentTarget.contains(event.relatedTarget)) return;
+    if (selected && editing && !selecting) closeEditor();
+    else setFocused(false);
   }}>
     <label htmlFor={open ? inputId : undefined}>{label}</label>
     {open ? <>
@@ -124,30 +132,19 @@ export default function PlaceSearch({label = 'Location', selected, initialQuery 
             event.preventDefault();
             if (suggestions[0] && !status) void selectSuggestion(suggestions[0]);
           }
+          if (event.key === 'Escape' && selected) closeEditor();
         }}/>
       {(focused || suggestions.length > 0) && <ul className="place-suggestions" aria-label="Matching locations">
         {focused && <li><button type="button" disabled={selecting} onPointerDown={event => event.preventDefault()} onClick={useCurrentLocation}>
           <LocateFixed size={16} aria-hidden="true"/>Use my current location
         </button></li>}
         {suggestions.map(suggestion => <li key={suggestion.id}><button type="button"
-          disabled={Boolean(status)} onClick={() => void selectSuggestion(suggestion)}>
+          disabled={Boolean(status)} onPointerDown={event => event.preventDefault()} onClick={() => void selectSuggestion(suggestion)}>
           <MapPin size={16} aria-hidden="true"/>{suggestion.label}
         </button></li>)}
       </ul>}
-      {(suggestions.length > 0 || focused) && <small><a className="inline" href="https://docs.aws.amazon.com/location/latest/developerguide/data-attribution.html"
-        target="_blank" rel="noreferrer">Location data sources</a></small>}
       {status && <small role="status">{status}</small>}
       {error && <small role="alert">{error}</small>}
-      {selected && <button type="button" className="inline" onClick={() => {
-        request.current?.abort();
-        setSelecting(false);
-        setFocused(false);
-        setEditing(false);
-        setQuery('');
-        setSuggestions([]);
-        setError('');
-        setStatus('');
-      }}>Keep selected location</button>}
     </> : <div className="place-selected">
       <span><MapPin size={16} aria-hidden="true"/>{selected}</span>
       <button type="button" className="inline" onClick={() => {
