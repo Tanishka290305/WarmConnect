@@ -15,7 +15,7 @@ Use Node 22, Python 3.13, and [DynamoDB Local](https://docs.aws.amazon.com/amazo
    $env:WARMCONNECT_TABLE = 'warmconnect-local'
    .\.venv\Scripts\python.exe -m backend.local --database http://127.0.0.1:8091 --fixtures
    ```
-3. In another terminal, run `npm.cmd ci`. To test separate local accounts, set `$env:VITE_WARMCONNECT_LOCAL_AUTH = 'true'`, then run `npm.cmd run dev`. Open [WarmConnect locally](http://127.0.0.1:5173/). The local account choices are labelled as fixtures. Guest browsing is available without them.
+3. In another terminal, run `npm.cmd ci`. To test separate local accounts, set `$env:VITE_WARMCONNECT_LOCAL_AUTH = 'true'`, then run `npm.cmd run dev`. Open [WarmConnect locally](http://127.0.0.1:5173/). Choose a labelled fixture account and complete its profile with your name and city to enter the app. A configured Cognito account can also sign in.
 4. Check the backend independently at `http://127.0.0.1:8180/health`. The Vite server proxies `/api` to the local API. The local server binds to loopback and disables Bedrock calls. To use local AI, start the backend with `--ollama-model qwen2.5:3b` and an installed, running Ollama model. See the [assistant guide](docs/assistant-rag.md) for startup and AWS deployment instructions.
 5. For a local forecast, set `$env:WARMCONNECT_WEATHER_ENABLED='1'` before starting the API. The backend sends rounded coordinates to Open-Meteo and stores the forecast in DynamoDB. Requests and matching continue with available data if forecasts are unavailable.
 

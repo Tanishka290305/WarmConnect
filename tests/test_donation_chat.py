@@ -106,3 +106,25 @@ class DonationChatTests(unittest.TestCase):
             with self.assertRaises(Problem) as error:
                 self.call(user, 'GET', '/conversations/offer-unassigned')
             self.assertEqual(error.exception.status, 404)
+
+    def test_donor_can_edit_listed_offer_and_must_provide_contact(self):
+        location = {'area': 'City centre', 'city': 'Jaipur', 'latitude': 26.9, 'longitude': 75.8}
+        data = {'location': location, 'items': [{'category': 'Blankets', 'name': 'Blankets', 'quantity': 4}]}
+        with self.assertRaises(Problem) as error:
+            self.call('donor', 'POST', '/offers', data)
+        self.assertEqual(error.exception.status, 400)
+        created = self.call('donor', 'POST', '/offers', {**data, 'contact': '1234567890'})['offers'][0]
+        path = '/offers/' + created['id']
+        with self.assertRaises(Problem) as error:
+            self.call('stranger', 'PATCH', path, {'quantity': 6})
+        self.assertEqual(error.exception.status, 403)
+        updated = self.call('donor', 'PATCH', path, {'quantity': 6, 'contact': '9876543210'})
+        self.assertEqual((updated['total'], updated['available'], updated['contact']), (6, 6, '9876543210'))
+        with self.assertRaises(Problem) as error:
+            self.call('donor', 'PATCH', path, {'contact': ' '}, token='blank-contact')
+        self.assertEqual(error.exception.status, 400)
+        self.call('coordinator', 'PATCH', path, {'status': 'scheduled'})
+        with self.assertRaises(Problem) as error:
+            self.call('donor', 'PATCH', path, {'quantity': 7}, token='quantity-after-scheduling')
+        self.assertEqual(error.exception.status, 409)
+        self.assertEqual(self.call('donor', 'PATCH', path, {'contact': 'new@example.invalid'}, token='new-contact')['contact'], 'new@example.invalid')

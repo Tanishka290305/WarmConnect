@@ -26,7 +26,14 @@ def visit(page, route):
 def fixture(page, role):
     visit(page, '/signin')
     page.get_by_role('button', name=f'Continue as {role}', exact=True).click()
+    setup = page.get_by_role('heading', name='Complete your profile')
+    expect(setup.or_(page.locator('header .bar'))).to_be_visible()
+    if setup.is_visible():
+        page.get_by_label('Name (required)').fill('Local ' + role)
+        page.get_by_label('Location (city or town, required)').fill('Jaipur')
+        page.get_by_role('button', name='Save profile and continue').click()
     page.wait_for_url('**/ngo' if role == 'ngo' else '**/home')
+    expect(page.locator('header .bar')).to_be_visible()
 
 
 PLACE = {'address': 'Private browser fixture address', 'area': 'Sindhi Camp',
@@ -48,7 +55,10 @@ def pick_location(page, name='Location'):
     address = page.locator('details').filter(has=page.locator('summary', has_text='Address (required)'))
     if name == 'Location' and address.count() and address.get_attribute('open') is None:
         address.locator('summary').click()
-    page.get_by_role('textbox', name=name, exact=True).fill('Sitapura')
+    search = page.get_by_role('textbox', name=name, exact=True)
+    if not search.is_visible():
+        page.get_by_role('button', name='Change', exact=True).click()
+    search.fill('Sitapura')
     page.get_by_role('button', name='Sitapura, Rajasthan', exact=True).click()
     expect(page.get_by_role('button', name='Change', exact=True)).to_be_visible()
     expect(page.get_by_label('Latitude', exact=True)).to_have_count(0)
@@ -64,9 +74,15 @@ def verify_city_exploration(browser):
 
     page.route('**/api/**', lambda route: route.fulfill(json=[]))
     page.route('**/api/requests/nearby*', nearby)
+    page.route('**/api/impact', lambda route: route.fulfill(json={'peopleHelped': 0}))
+    page.route('**/api/profile', lambda route: route.fulfill(json={
+        'id': 'mock-donor', 'name': 'Local donor', 'email': 'donor@example.invalid', 'phone': '',
+        'city': 'Jaipur', 'state': 'Rajasthan', 'preferences': {}, 'saved': [], 'organisationId': None,
+    }))
+    fixture(page, 'donor')
     visit(page, '/nearby')
-    expect(page.get_by_text('Search for a location to see nearby requests.')).to_be_visible()
-    assert not requests
+    expect(page.get_by_text('No requests match these filters in Jaipur.')).to_be_visible()
+    assert requests[-1] == {'city': ['Jaipur']}
     pick_location(page, 'Explore location')
     expect(page.get_by_text('Within 10 km of Sindhi Camp, Jaipur, Rajasthan.')).to_be_visible()
     expect(page.get_by_text('No requests match these filters in Jaipur.')).to_be_visible()
@@ -82,6 +98,7 @@ def verify_city_exploration(browser):
 
 def verify_place_failure(browser):
     page = browser.new_page(viewport={'width': 390, 'height': 844})
+    fixture(page, 'reporter')
     mock_places(page)
     page.route('**/api/places/search?*', lambda route: route.fulfill(
         status=503, json={'message': 'Place search is temporarily unavailable.'}))
@@ -99,6 +116,7 @@ def verify_place_failure(browser):
 def verify_layouts(page):
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
+    fixture(page, 'reporter')
     for width in (1440, 390):
         page.set_viewport_size({'width': width, 'height': 900})
         for route in ROUTES:
@@ -136,10 +154,8 @@ def verify_delivery(browser):
     request_path = urlsplit(reporter.url).path
 
     visit(guest, request_path)
-    expect(guest.get_by_text(description)).to_be_visible()
-    expect(guest.get_by_text('Private browser fixture address')).to_have_count(0)
-    expect(guest.get_by_text('+919876543210')).to_have_count(0)
-    expect(guest.get_by_text('2 available', exact=True)).to_be_visible()
+    expect(guest.get_by_role('heading', name='Welcome')).to_be_visible()
+    assert urlsplit(guest.url).path == '/signin'
 
     fixture(donor, 'donor')
     visit(donor, request_path)
@@ -155,10 +171,11 @@ def verify_delivery(browser):
     donor.get_by_role('textbox', name='Message').fill('Local test delivery update')
     donor.get_by_role('button', name='Send message').click()
     expect(donor.get_by_text('Local test delivery update',exact=True)).to_be_visible()
+    expect(donor.locator('.message-sender').last).not_to_have_text('')
     visit(reporter,chat_path)
     expect(reporter.get_by_text('Local test delivery update',exact=True)).to_be_visible()
     visit(guest,chat_path)
-    expect(guest.get_by_role('link',name='Sign in to see this conversation')).to_be_visible()
+    expect(guest.get_by_role('heading', name='Welcome')).to_be_visible()
     donor.goto(commitment_url)
     donor.get_by_role('link', name='Contact reporter').click()
     expect(donor.get_by_text('Private browser fixture address')).to_be_visible()
@@ -168,9 +185,9 @@ def verify_delivery(browser):
     reporter.locator('a[href="/confirm?allocation='+allocation_id+'"]').click()
     reporter.get_by_role('button', name='Confirm 1 blankets').click()
     reporter.wait_for_url('**/my-requests')
-    visit(guest,request_path)
-    expect(guest.get_by_text('1 of 2 delivered', exact=False)).to_be_visible()
-    expect(guest.get_by_text('1 available', exact=True)).to_be_visible()
+    visit(donor,request_path)
+    expect(donor.get_by_text('1 of 2 delivered', exact=False)).to_be_visible()
+    expect(donor.get_by_text('1 available', exact=True)).to_be_visible()
     visit(donor, '/rewards')
     expect(donor.get_by_text('First Spark', exact=True)).to_be_visible()
     donor.get_by_role('link',name='Winter service certificate').click()
@@ -198,11 +215,12 @@ def verify_ngo_navigation(browser):
         header.get_by_role('link', name=label, exact=True).click()
         expect(page.get_by_role('heading', level=1, name=label, exact=True)).to_be_visible()
     navigation.get_by_role('link', name='Smart Matching', exact=True).click()
-    assistant = page.get_by_role('link', name='AI assistant', exact=True)
+    assistant = page.get_by_role('button', name='AI assistant', exact=True)
     expect(assistant).to_have_css('position', 'fixed')
     assistant.click()
-    expect(page.get_by_role('heading', name='WarmConnect AI')).to_be_visible()
-    expect(page.get_by_text('Using context from /ngo/smart-matching')).to_be_visible()
+    expect(page.get_by_role('dialog', name='WarmConnect AI')).to_be_visible()
+    expect(page.get_by_role('heading', level=1, name='Smart Matching')).to_be_visible()
+    page.get_by_role('button', name='Close assistant', exact=True).click()
     for hidden in ('/home', '/nearby', '/map', '/offer', '/donate', '/volunteer',
                    '/rewards', '/certificate', '/settings', '/opportunities', '/opportunities/new'):
         page.goto(BASE + hidden)
@@ -279,7 +297,7 @@ def verify_smart_matching(browser):
          'location': location, 'contact': 'private@example.invalid', 'urgent': True,
          'items': [{'name': 'Warm bedding', 'category': 'Blankets', 'quantity': 17}]})
     for qty in (5, 5, 7):
-        post('offers', 'donor', {'location': location,
+        post('offers', 'donor', {'location': location, 'contact': 'donor@example.invalid',
              'items': [{'name': 'Unused quilts', 'category': 'Blankets', 'quantity': qty}]})
     fixture(page, 'ngo')
     visit(page, '/ngo/grouped-demand')

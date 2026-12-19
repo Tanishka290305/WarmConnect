@@ -118,7 +118,7 @@ class Community:
                 value['email'] = self.user['email']
             for name in ('name', 'state', 'city', 'phone'):
                 if name in data:
-                    value[name] = text(data, name, 100, name == 'name')
+                    value[name] = text(data, name, 100, name in {'name', 'city'})
             if 'photoKey' in data:
                 photo = text(data, 'photoKey', 170, False)
                 if photo:
@@ -356,6 +356,7 @@ class Community:
                     raise Problem(400, 'Choose pickup or drop-off to donate to an organisation.')
                 self.require('organisation', organisation_id)
             batch = record('offerBatch', donorId=donor)
+            contact = text(data, 'contact', 250)
             photo = text(data, 'photoKey', 170, False)
             if photo:
                 media.verify_upload(photo, donor, 'photos', media.IMAGE_FORMATS, media.PHOTO_MAX)
@@ -370,7 +371,7 @@ class Community:
                                      specifications=text(item, 'specifications', 300, False), location=loc,
                                      availableFrom=available_from, availableUntil=available_until,
                                      instructions=text(data, 'instructions', 400, False),
-                                     contact=text(data, 'contact', 250, False), delivery=delivery,
+                                     contact=contact, delivery=delivery,
                                      organisationId=organisation_id or None, status='listed', photoKey=photo))
             batch['offerIds'] = [offer['id'] for offer in offers]
             return [(batch, None), *((offer, None) for offer in offers)], {'ids': batch['offerIds']}
@@ -507,6 +508,8 @@ class Community:
             raise Problem(403, 'Only the donor or assigned organisation can manage this offer.')
 
     def update_offer(self, identifier, data, token):
+        if 'status' not in data:
+            return self.edit_offer(identifier, data, token)
         org = self.org_id()
         step = text(data, 'status', 24)
 
@@ -521,6 +524,47 @@ class Community:
             return [(value, old)], {'id': identifier}
 
         self.mutate('offer-update:' + identifier, token, data, prepare)
+        return self.offer_view(self.require('offer', identifier))
+
+    def edit_offer(self, identifier, data, token):
+        donor = self.user_id()
+
+        def prepare():
+            old = self.require('offer', identifier)
+            if old['donorId'] != donor:
+                raise Problem(403, 'Only the donor can edit this donation.')
+            if old['status'] not in {'listed', 'accepted', 'scheduled'}:
+                raise Problem(409, 'This donation has already been collected or delivered.')
+            allowed = {'contact', 'instructions', 'quantity', 'category', 'name', 'location'}
+            if not data or data.keys() - allowed:
+                raise Problem(400, 'Provide editable donation details.')
+            value = old.copy()
+            if 'contact' in data or not old.get('contact'):
+                value['contact'] = text(data, 'contact', 250)
+            if 'instructions' in data:
+                value['instructions'] = text(data, 'instructions', 400, False)
+
+            if data.keys() & {'quantity', 'category', 'name', 'location'}:
+                if old['status'] != 'listed':
+                    raise Problem(409, 'Supplies and pickup location can only be changed before acceptance or scheduling.')
+                committed = old['total'] - old['available']
+                if 'quantity' in data:
+                    total = integer(data, 'quantity')
+                    if total < committed:
+                        raise Problem(409, 'Quantity cannot be lower than the number already committed.')
+                    value.update(total=total, available=total - committed)
+                if data.keys() & {'category', 'name', 'location'}:
+                    if committed:
+                        raise Problem(409, 'Resource and location cannot change after supplies have been committed.')
+                    if 'category' in data:
+                        value['category'] = category(data)
+                    if 'name' in data:
+                        value['name'] = text(data, 'name')
+                    if 'location' in data:
+                        value['location'] = location(data)
+            return [(value, old)], {'id': identifier}
+
+        self.mutate('offer-edit:' + identifier, token, data, prepare)
         return self.offer_view(self.require('offer', identifier))
 
     def adopt(self, identifier, data, token):

@@ -116,7 +116,7 @@ class CoreAPI(unittest.TestCase):
         self.assertIsNone(cleared['requiredBy'])
         self.assertIsNone(cleared['beneficiaryCount'])
         status, offered = call('POST', '/offers', 'donor', {'items': [{'category': 'Blankets', 'name': 'Blanket', 'quantity': 1, 'condition': 'New'}],
-                                                            'location': location, 'availableFrom': when(96), 'availableUntil': when(144), 'delivery': 'personal'})
+                                                            'location': location, 'availableFrom': when(96), 'availableUntil': when(144), 'delivery': 'personal', 'contact': 'donor@example.invalid'})
         self.assertEqual(status, 201, offered)
         offer_id = offered['offers'][0]['id']
         status, matches = call('GET', '/offers/' + offer_id + '/matches', 'donor')
@@ -172,7 +172,7 @@ class CoreAPI(unittest.TestCase):
         item = request['items'][0]
         offer = {'items': [{'category': 'Blankets', 'name': 'Blanket', 'quantity': 3, 'condition': 'New'}],
                  'location': LOC, 'availableFrom': when(-1), 'availableUntil': when(12),
-                 'delivery': 'drop_off'}
+                 'delivery': 'drop_off', 'contact': 'donor@example.invalid'}
         self.assertEqual(call('POST', '/offers', 'donor', offer)[0], 400)
         offer['organisationId'] = 'local-organisation'
         status, offers = call('POST', '/offers', 'donor', offer)
@@ -284,7 +284,7 @@ class CoreAPI(unittest.TestCase):
         city = 'Donation test ' + uuid4().hex[:10]
         location = {**LOC, 'city': city}
         categories = ['Clothes', 'Food', 'Blankets', 'Animal assistance', 'Medical assistance']
-        data = {'location': location, 'instructions': 'Please contact me before pickup.',
+        data = {'location': location, 'instructions': 'Please contact me before pickup.', 'contact': 'donor@example.invalid',
                 'items': [{'category': category, 'name': category, 'quantity': 2} for category in categories]}
         status, created = call('POST', '/offers', 'donor', data)
         self.assertEqual(status, 201, created)
@@ -312,7 +312,7 @@ class CoreAPI(unittest.TestCase):
 
     def test_matching_and_ngo_pickup(self):
         _, request = self.create_need(quantity=3)
-        data = {'location': LOC, 'availableFrom': when(-1), 'availableUntil': when(24), 'delivery': 'pickup',
+        data = {'location': LOC, 'availableFrom': when(-1), 'availableUntil': when(24), 'delivery': 'pickup', 'contact': 'donor@example.invalid',
                 'items': [{'category': 'Blankets', 'name': 'Blanket', 'condition': 'New', 'quantity': 3}]}
         status, offered = call('POST', '/offers', 'donor', data)
         self.assertEqual(status, 201, offered)
@@ -349,7 +349,7 @@ class CoreAPI(unittest.TestCase):
         general, specific, dietary = request['items']
 
         status, offered = call('POST', '/offers', 'donor', {
-            'location': location, 'availableFrom': when(-1), 'availableUntil': when(12), 'delivery': 'personal',
+            'location': location, 'availableFrom': when(-1), 'availableUntil': when(12), 'delivery': 'personal', 'contact': 'donor@example.invalid',
             'items': [{'category': 'Food', 'name': 'Surplus food', 'condition': 'New', 'quantity': 10}],
         })
         self.assertEqual(status, 201, offered)
@@ -371,7 +371,7 @@ class CoreAPI(unittest.TestCase):
     def test_batch_allocation_rolls_back_when_second_request_cannot_be_reserved(self):
         _, first = self.create_need(quantity=3)
         _, second = self.create_need(quantity=1)
-        offer = {'location': LOC, 'availableFrom': when(-1), 'availableUntil': when(24), 'delivery': 'personal',
+        offer = {'location': LOC, 'availableFrom': when(-1), 'availableUntil': when(24), 'delivery': 'personal', 'contact': 'donor@example.invalid',
                  'items': [{'category': 'Blankets', 'name': 'Blanket', 'condition': 'New', 'quantity': 5}]}
         status, created = call('POST', '/offers', 'donor', offer)
         self.assertEqual(status, 201, created)

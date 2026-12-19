@@ -1,7 +1,7 @@
 import PlaceSearch from './PlaceSearch';
-import {useState,useEffect,type FormEvent} from 'react';
+import {useState,useEffect,useRef,type FormEvent} from 'react';
 import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
-import {Heart,MapPin,Send,Trophy,Users,PawPrint,Package,Soup,Download,Share2,MessageCircle} from 'lucide-react';
+import {Heart,MapPin,Send,Trophy,Users,PawPrint,Package,Soup,Download,Share2,MessageCircle,Sparkles,X} from 'lucide-react';
 import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput,useApp} from './shared';
 
 import {api,formatTime,message,signOut,uploadMedia,type Allocation,type AssistantReply,type ImpactData,type Need,type Profile as ProfileData} from './api';
@@ -21,11 +21,21 @@ export function Assistant(){
   return <AssistantConversation key={(signedIn?profile?.id||'signed-in':'guest')+page} page={page} organisation={Boolean(profile?.organisationId)}/>;
 }
 
-function AssistantConversation({page,organisation}:{page:string;organisation:boolean}){
+export function AssistantPopup({page,close}:{page:string;close:()=>void}){
+  const {data:profile}=useProfile();
+  return <aside className="assistant-popup" role="dialog" aria-label="WarmConnect AI" onKeyDown={event=>{if(event.key==='Escape')close()}}>
+    <div className="assistant-popup-header"><Sparkles size={21}/><h2>WarmConnect AI</h2><button className="circle" aria-label="Close assistant" onClick={close}><X size={20}/></button></div>
+    <AssistantConversation page={page} organisation={Boolean(profile?.organisationId)} compact onNavigate={close}/>
+  </aside>;
+}
+
+function AssistantConversation({page,organisation,compact=false,onNavigate}:{page:string;organisation:boolean;compact?:boolean;onNavigate?:()=>void}){
   const [turns,setTurns]=useState<{question:string;reply?:AssistantReply}[]>([]);
   const [question,setQuestion]=useState('');
   const action=useAction();
   const {signedIn}=useLive();
+  const historyRef=useRef<HTMLDivElement>(null);
+  useEffect(()=>{if(historyRef.current)historyRef.current.scrollTop=historyRef.current.scrollHeight},[turns,action.pending]);
   const linkFor=(reply:AssistantReply)=>({
     request:['/request','Review request draft'],offer:['/donate','Review donation draft'],
     nearby:organisation?['/ngo/requests','Browse requests']:['/nearby?category='+encodeURIComponent(reply.category),'Browse nearby needs'],
@@ -40,16 +50,16 @@ function AssistantConversation({page,organisation}:{page:string;organisation:boo
     const result=await action.run<AssistantReply>('/ai/assistant','POST',{text:value,page,history},false);
     if(result)setTurns(previous=>previous.map((turn,index)=>index===previous.length-1?{...turn,reply:result}:turn));
   }
-  return <><Heading title="WarmConnect AI"/><div className="split"><div className="art-intro"><Art name="chat"/><h2>How can I help?</h2></div><section className="panel stack">
+  const conversation=<section className={compact?'assistant-popup-body stack':'panel stack'}>
     {!signedIn&&<CTA to="/signin?next=%2Fai">Sign in to ask about your account</CTA>}
     <div className="line"><p className="meta">{organisation?'Organisation assistant':'Personal assistant'}</p>
       {turns.length>0&&<button className="inline" disabled={action.pending} onClick={()=>{setTurns([]);action.setError('')}}>New chat</button>}</div>
-    {page!=='/ai'&&<p className="meta">Using context from {page.split('?')[0]}</p>}
+    {!compact&&page!=='/ai'&&<p className="meta">Using context from {page.split('?')[0]}</p>}
+    <div ref={historyRef} role="log" aria-live="polite" className="stack assistant-history">
     {turns.length===0&&<div className="stack">
       {(organisation?['What stock is available for distribution?','Which requests are assigned to my NGO?','What collections are pending?']:
         ['How many blankets have I donated this month?','What are my active requests?','What volunteering activities are available?']).map(prompt=><button key={prompt} className="btn secondary" disabled={action.pending} onClick={()=>void ask(prompt)}>{prompt}</button>)}
     </div>}
-    <div role="log" aria-live="polite" className="stack assistant-history">
       {turns.map((turn,index)=>{
         const reply=turn.reply;
         const suggestedLink=reply&&linkFor(reply);
@@ -58,18 +68,19 @@ function AssistantConversation({page,organisation}:{page:string;organisation:boo
         return <div className="stack" key={index}><div className="bubble out">{turn.question}</div>
           {reply&&<><div className="bubble assistant-answer">{reply.message}{reply.draft?.questions.map(item=><p key={item}>{item}</p>)}</div>
           {sources&&sources.length>0&&<div className="assistant-sources"><small>Sources</small>
-            {sources.map(source=><Link key={source.id} className="inline" to={source.path}>{source.title} ↗</Link>)}</div>}
-          {link&&<Link to={link[0]} state={{assistant:reply,question:turn.question}} className="btn secondary">{link[1]}</Link>}</>}
+            {sources.map(source=><Link key={source.id} className="inline" to={source.path} onClick={onNavigate}>{source.title} ↗</Link>)}</div>}
+          {link&&<Link to={link[0]} state={{assistant:reply,question:turn.question}} className="btn secondary" onClick={onNavigate}>{link[1]}</Link>}</>}
         </div>;
       })}
     </div>
     {action.pending&&<p className="notice" role="status">Looking up your information…</p>}
     <Status error={action.error}/>
     <form className="composer" onSubmit={event=>{event.preventDefault();void ask(question.trim())}}>
-      <input aria-label="Ask WarmConnect" placeholder="Ask about your account or WarmConnect…" value={question} maxLength={1000} onChange={event=>setQuestion(event.target.value)}/>
+      <input autoFocus={compact} aria-label="Ask WarmConnect" placeholder={compact?'Ask WarmConnect…':'Ask about your account or WarmConnect…'} value={question} maxLength={1000} onChange={event=>setQuestion(event.target.value)}/>
       <button className="circle" aria-label="Send message" disabled={!question.trim()||action.pending}><Send size={18}/></button>
     </form>
-  </section></div></>;
+  </section>;
+  return compact?conversation:<><Heading title="WarmConnect AI"/><div className="split"><div className="art-intro"><Art name="chat"/><h2>How can I help?</h2></div>{conversation}</div></>;
 }
 
 export function VoiceUpdate(){
@@ -145,7 +156,7 @@ export function Conversation(){
     {!signedIn&&<CTA to={'/signin?next='+encodeURIComponent('/chats/'+(who||''))}>Sign in to see this conversation</CTA>}
     <Status {...result}/>{row&&<>
       {row.offerId?<Row to={(profile?.organisationId?'/distribution':'/donations/track')+'?offer='+row.offerId} title="View donation"/>:row.requestId&&<Row to={'/requests/'+row.requestId} title="View request"/>}
-      {row.messages.map(item=><div className={'bubble'+(item.mine?' out':'')} key={item.id}>{!item.mine&&item.senderName&&<small className="message-sender">{item.senderName}</small>}<span>{item.text}</span></div>)}
+      {row.messages.map(item=><div className={'bubble'+(item.mine?' out':'')} key={item.id}>{(item.mine?profile?.name||item.senderName:item.senderName)&&<small className="message-sender">{item.mine?profile?.name||item.senderName:item.senderName}</small>}<span>{item.text}</span></div>)}
       {row.messages.length===0&&<p>Start a conversation about this {row.offerId?'donation':'contribution'}.</p>}
       <Status error={action.error}/>
       {row.canSend&&<Composer label="Message" send={value=>void action.run(path!,'POST',{text:value})}/>}

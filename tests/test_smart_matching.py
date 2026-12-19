@@ -54,7 +54,7 @@ class SmartMatchingHTTP(unittest.TestCase):
         path = '/smart-matching/'+need['items'][0]['id']
         plans = []
         for n,cat in [(5,'Blankets'),(5,'Blankets'),(7,'Blankets'),(4,'Food')]:
-            _, result = call('POST','/offers','donor',{'location':location,'items':[resource('Quilt' if cat=='Blankets' else 'Meals',n,cat)]})
+            _, result = call('POST','/offers','donor',{'location':location,'contact':'donor@example.invalid','items':[resource('Quilt' if cat=='Blankets' else 'Meals',n,cat)]})
             if cat=='Blankets':
                 plans.append({'id':result['offers'][0]['id'],'quantity':n})
         self.assertEqual(call('GET',path,'donor')[0],403)

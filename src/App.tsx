@@ -1,18 +1,19 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {Link,NavLink,Navigate,Outlet,Route,Routes,useLocation,useNavigate} from 'react-router-dom';
-import {ArrowRight,ArrowUpRight,Bell,Compass,Heart,Home,MapPin,Menu,MessageCircle,Sparkles,UserRound,X,Sun,ArrowLeft,LogOut} from 'lucide-react';
+import {ArrowRight,ArrowUpRight,Bell,Compass,Heart,Home,MapPin,Menu,MessageCircle,Sparkles,UserRound,X,Sun,LogOut} from 'lucide-react';
 import SmartMatching from './SmartMatching';
 import {Art,Brand,Store} from './shared';
 import {RequestForm,Review,Discover,Detail,Offer,Donate,Track,Contribution,Commitment,Ngo,Pickup,Distribution,Coordination} from './Flows';
-import {Assistant,VoiceUpdate,Chats,Conversation,MyRequests,Confirm,Impact,Rewards,Certificate,Profile,Notifications,Settings} from './Community';
+import {Assistant,AssistantPopup,VoiceUpdate,Chats,Conversation,MyRequests,Confirm,Impact,Rewards,Certificate,Profile,Notifications,Settings} from './Community';
 
-import {cognitoEnabled,finishSignIn,localAuth,message,safeReturnPath,signIn,signInLocally,signOut,type ImpactData} from './api';
-import {LiveProvider,Status,useCityCenter,useLive,useNearby,useProfile,useRemote} from './live';
+import {cognitoEnabled,finishSignIn,localAuth,message,safeReturnPath,signIn,signInLocally,signOut,type ImpactData,type Profile as ProfileData} from './api';
+import {LiveProvider,Status,useAction,useCityCenter,useLive,useNearby,useProfile,useRemote} from './live';
 import {browsingCity,browsingPlace,rememberPlace,type BrowsePlace} from './places';
 import PlaceSearch from './PlaceSearch';
 import {LiveNeedCard,NearbyRadiusSelect} from './live-ui';
 import {CreateOpportunity,Opportunities,OpportunityDetails} from './Activities';
 import {ngoNav,ngoMobileNav,isNgoPage} from './ngo-navigation';
+import {citiesByState,stateForCity} from './india-locations';
 
 const nav=[['Home','/home',Home],['Nearby','/nearby',Compass],['Assistant','/ai',Sparkles],['Chats','/chats',MessageCircle],['Profile','/profile',UserRound]] as const;
 const actions=[['Request help','For yourself or someone else','blanket','/request'],['Offer help','Give winter essentials','offer','/offer']];
@@ -46,7 +47,7 @@ function Signin(){
   const next=new URLSearchParams(search).get('next');
   const destination=safeReturnPath(next);
   return <div className="login"><section>
-    <Link className="back" to="/"><ArrowLeft size={16}/> Back</Link><Art name="heart"/><h1>Welcome</h1><p>Sign in or create an account</p>
+    <Art name="heart"/><h1>Welcome</h1><p>Sign in or create an account to use WarmConnect.</p>
     {signedIn?<Link className="btn" to={destination}>Continue <ArrowRight size={16}/></Link>:
       <form onSubmit={async e=>{e.preventDefault();setPending(true);setError('');try{await signIn(email,destination)}catch(failure){setError(message(failure));setPending(false)}}}>
         <label>Email address<input required type="email" autoComplete="email" placeholder="Enter your email" value={email} onChange={e=>setEmail(e.target.value)}/></label>
@@ -56,8 +57,30 @@ function Signin(){
     {localAuth&&<div className="stack"><p className="notice">Local test accounts</p>{(['reporter','donor','donor-two','ngo'] as const).map(role=>
       <button key={role} className="btn secondary" onClick={()=>{signInLocally(role);syncSession();go(destination)}}>Continue as {role}</button>)}</div>}
     <Status error={error}/>
-    <button className="inline" onClick={()=>go('/home')}>Explore as guest <ArrowUpRight size={16}/></button>
   </section><Art name="winter" alt="WarmConnect community illustration"/></div>
+}
+
+function ProfileSetup({profile}:{profile:ProfileData}){
+  const {syncSession,setDraft}=useLive();
+  const [name,setName]=useState(profile.name||'');
+  const [phone,setPhone]=useState(profile.phone||'');
+  const [city,setCity]=useState(profile.city||'');
+  const [state,setState]=useState(profile.state||stateForCity(profile.city));
+  const action=useAction();
+  return <div className="login"><section><Art name="heart"/><h1>Complete your profile</h1><p>Add your name and location to get started.</p>
+    <form onSubmit={async event=>{
+      event.preventDefault();
+      if(!name.trim()||!city.trim()){action.setError('Enter your name and location.');return}
+      await action.run('/profile','PATCH',{name:name.trim(),phone:phone.trim(),city:city.trim(),state:state.trim()||stateForCity(city.trim())});
+    }}>
+      <label>Name (required)<input required autoComplete="name" maxLength={100} value={name} onChange={event=>setName(event.target.value)}/></label>
+      <label>Phone number (optional)<input type="tel" autoComplete="tel" maxLength={100} value={phone} onChange={event=>setPhone(event.target.value)}/></label>
+      <label>Location (city or town, required)<input required autoComplete="address-level2" list="profile-cities" maxLength={100} value={city} onChange={event=>{setCity(event.target.value);setState(stateForCity(event.target.value))}}/></label>
+      <datalist id="profile-cities">{Object.values(citiesByState).flat().map(city=><option key={city} value={city}/>)}</datalist>
+      <label>State (optional)<input autoComplete="address-level1" maxLength={100} value={state} onChange={event=>setState(event.target.value)}/></label>
+      <Status error={action.error}/><button className="btn" disabled={action.pending}>Save profile and continue <ArrowRight size={16}/></button>
+    </form><button className="inline" onClick={()=>{signOut();setDraft(null);syncSession()}}>Logout</button>
+  </section><Art name="winter" alt="WarmConnect community illustration"/></div>;
 }
 
 function AuthCallback(){
@@ -82,14 +105,32 @@ function OrganisationOnly(){
   return profile.data?.organisationId?<Outlet/>:<Navigate to="/home" replace/>;
 }
 
-function Site(){const {pathname,search,state}=useLocation();const {assistantPage,signedIn,syncSession,setDraft}=useLive();const profile=useProfile();const ngo=Boolean(signedIn&&profile.data?.organisationId);const page=pathname==='/ai'?(state?.page||'/ai'):assistantPage?.path===pathname?assistantPage.context:pathname+search;useEffect(()=>{window.scrollTo(0,0);document.title=(document.querySelector('h1')?.textContent||'Community')+' · WarmConnect'},[pathname]);
-  if(signedIn&&!profile.data&&pathname!=='/signin/callback')return <main className="wrap"><section className="panel stack"><h1>{profile.error?'Account unavailable':'Loading your account'}</h1><Status {...profile}/>{profile.error&&<button className="btn secondary" onClick={()=>{signOut();setDraft(null);syncSession()}}>Logout</button>}</section></main>;
-  if(ngo&&pathname!=='/signin/callback'&&!isNgoPage(pathname))return <Navigate to="/ngo" replace/>;
+function Site(){const {pathname,search,state}=useLocation();const go=useNavigate();const {assistantPage,signedIn,syncSession,setDraft}=useLive();const profile=useProfile();const ngo=Boolean(signedIn&&profile.data?.organisationId);const page=pathname==='/ai'?(state?.page||'/ai'):assistantPage?.path===pathname?assistantPage.context:pathname+search;
+  const [assistantOpen,setAssistantOpen]=useState(false);
+  const [desktop,setDesktop]=useState(()=>window.matchMedia('(min-width: 761px)').matches);
+  const assistantButton=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{const media=window.matchMedia('(min-width: 761px)');const change=()=>setDesktop(media.matches);media.addEventListener('change',change);return()=>media.removeEventListener('change',change)},[]);
+  useEffect(()=>{window.scrollTo(0,0);document.title=(document.querySelector('h1')?.textContent||'Community')+' · WarmConnect'},[pathname]);
+  useEffect(()=>{if(!signedIn)setAssistantOpen(false)},[signedIn]);
+  useEffect(()=>{
+    if(desktop&&pathname==='/ai'&&profile.data?.name?.trim()&&profile.data?.city?.trim()){
+      setAssistantOpen(true);
+      const previous=safeReturnPath(state?.page);
+      go(previous==='/ai'||previous.startsWith('/ai?')||(ngo&&!isNgoPage(previous))?ngo?'/ngo':'/home':previous,{replace:true});
+    }
+  },[desktop,pathname,profile.data,ngo,go,state]);
+  if(pathname==='/signin/callback')return <main className="wrap"><AuthCallback/></main>;
+  if(!signedIn&&pathname!=='/signin')return <Navigate to={'/signin?next='+encodeURIComponent(pathname+search)} replace/>;
+  if(!signedIn)return <main className="wrap"><Signin/></main>;
+  if(!profile.data)return <main className="wrap"><section className="panel stack"><h1>{profile.error?'Account unavailable':'Loading your account'}</h1><Status {...profile}/>{profile.error&&<button className="btn secondary" onClick={()=>{signOut();setDraft(null);syncSession()}}>Logout</button>}</section></main>;
+  if(!profile.data.name?.trim()||!profile.data.city?.trim())return <main className="wrap"><ProfileSetup key={profile.data.id} profile={profile.data}/></main>;
+  if(pathname==='/signin')return <Navigate to={safeReturnPath(new URLSearchParams(search).get('next'))} replace/>;
+  if(ngo&&!isNgoPage(pathname))return <Navigate to="/ngo" replace/>;
   const legacyTab=pathname==='/ngo'?new URLSearchParams(search).get('tab'):null;
   if(ngo&&legacyTab==='Requests')return <Navigate to="/ngo/requests" replace/>;
   if(ngo&&legacyTab?.toLowerCase()==='grouped demand')return <Navigate to="/ngo/grouped-demand" replace/>;
   return <><Header ngo={ngo}/><main className="wrap"><Routes>
-<Route path="/" element={<Dashboard intro/>}/><Route path="/home" element={<Dashboard/>}/><Route path="/signin" element={<Signin/>}/><Route path="/signin/callback" element={<AuthCallback/>}/>
+<Route path="/" element={<Navigate to="/home" replace/>}/><Route path="/home" element={<Dashboard/>}/>
 <Route path="/request" element={<RequestForm/>}/><Route path="/report" element={<Navigate to="/request" replace/>}/><Route path="/review" element={<Review/>}/>
 <Route path="/nearby" element={<Discover/>}/><Route path="/map" element={<Discover map/>}/><Route path="/requests/:id" element={<Detail/>}/><Route path="/requests/:id/coordination" element={<Coordination/>}/>
 <Route path="/offer" element={<Offer/>}/><Route path="/donate" element={<Donate/>}/><Route path="/donations/track" element={<Track/>}/>
@@ -100,7 +141,7 @@ function Site(){const {pathname,search,state}=useLocation();const {assistantPage
 <Route path="/impact" element={<Impact/>}/><Route path="/rewards" element={<Rewards/>}/><Route path="/certificate" element={<Certificate/>}/>
 <Route path="/opportunities" element={<Opportunities/>}/><Route path="/opportunities/:id" element={<OpportunityDetails/>}/>
 <Route path="/profile" element={<Profile/>}/><Route path="/notifications" element={<Notifications/>}/><Route path="/settings" element={<Settings/>}/>
-<Route path="*" element={<Navigate to="/" replace/>}/></Routes></main><footer className={ngo?'ngo-footer':undefined}><Brand to={ngo?'/ngo':'/'}/><span>Community preview · Jaipur</span></footer><NavLink className="assistant-fab" to="/ai" state={{page}} aria-label="AI assistant" title="AI assistant"><Sparkles size={28}/></NavLink><nav className={'mobile-nav'+(ngo?' ngo-mobile-nav':'')} aria-label="Mobile navigation">{(ngo?ngoMobileNav:nav).map(([title,path,Icon])=><NavLink key={path} to={path} end={path==='/ngo'} state={path==='/ai'?{page}:undefined}><Icon size={20}/>{title}</NavLink>)}</nav></>}
+<Route path="*" element={<Navigate to="/" replace/>}/></Routes></main><footer className={ngo?'ngo-footer':undefined}><Brand to={ngo?'/ngo':'/'}/><span>Community preview · Jaipur</span></footer>{desktop&&assistantOpen&&<AssistantPopup page={page} close={()=>{setAssistantOpen(false);assistantButton.current?.focus()}}/>}<button ref={assistantButton} className={'assistant-fab'+(assistantOpen?' active':'')} onClick={()=>setAssistantOpen(open=>!open)} aria-expanded={assistantOpen} aria-label={assistantOpen?'Close AI assistant':'AI assistant'} title="AI assistant">{assistantOpen?<X size={28}/>:<Sparkles size={28}/>}</button><nav className={'mobile-nav'+(ngo?' ngo-mobile-nav':'')} aria-label="Mobile navigation">{(ngo?ngoMobileNav:nav).map(([title,path,Icon])=><NavLink key={path} to={path} end={path==='/ngo'} state={path==='/ai'?{page}:undefined}><Icon size={20}/>{title}</NavLink>)}</nav></>}
 export default function App(){
   const [msg,notify]=useState('');
   useEffect(()=>{

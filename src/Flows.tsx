@@ -329,11 +329,10 @@ export function Detail(){
   const {signedIn}=useLive();
   const result=useRemote<Need>(id?'/requests/'+encodeURIComponent(id):null);
   const {data:profile}=useProfile();
-  const owned=useRemote<Need[]>(profile?'/profile/requests':null);
   const action=useAction();
-  const [editing,setEditing]=useState(false);
+  const [params,setParams]=useSearchParams();
+  const editing=params.get('edit')==='true';
   const need=result.data;
-  const isReporter=owned.data?.some(request=>request.id===id);
   return <><Heading title="Request details" back={profile?.organisationId?'/ngo/requests':'/nearby'}/><Status {...result}/>
     {need&&<div className="split"><PhotoPanel image={requestImage(need)} title={requestTitle(need)} sub={formatLocation(need.location)}/><div className="panel stack">
       <div className="line"><span className="pill">{need.urgent?'Urgent':need.items[0]?.category}</span><SaveRequest id={need.id}/></div>
@@ -349,8 +348,8 @@ export function Detail(){
       {need.items.some(item=>item.outstanding>0)&&<><small>Coordinate with the reporter before you travel.</small><CTA to={'/pledge/'+need.id}>Help</CTA></>}
       {(need.mine||(profile?.organisationId&&profile.organisationId===need.organisationId))&&<Link className="inline" to={'/requests/'+need.id+'/coordination'}>View coordination details</Link>}
       {profile?.organisationId&&!need.organisationId&&<button className="btn secondary" disabled={action.pending} onClick={()=>void action.run('/requests/'+need.id+'/adopt','POST',{})}>Coordinate this request</button>}
-      {isReporter&&(!editing?<button className="inline" onClick={()=>setEditing(true)}>Edit request</button>:
-        <EditRequest key={need.id} need={need} close={()=>setEditing(false)}/>)}
+      {need.mine&&(!editing?<button className="btn secondary" onClick={()=>setParams({edit:'true'})}>Edit request</button>:
+        <EditRequest key={need.id} need={need} close={()=>setParams({})}/>)}
       <Status error={action.error}/>
     </div></div>}
   </>;
@@ -389,7 +388,7 @@ function EditRequest({need,close}:{need:Need;close:()=>void}){
       <div className="line"><b>Update quantity</b><Count value={quantity} min={Math.max(1,item.reserved+item.delivered)} max={10000}
         onChange={value=>setQuantities({[item.id]:value})}/></div>
     </>}
-    <Status error={error||action.error}/><button className="btn" disabled={action.pending}>Save request</button>
+    <Status error={error||action.error}/><div className="line"><button className="btn" disabled={action.pending}>Save request</button><button type="button" className="inline" disabled={action.pending} onClick={close}>Cancel</button></div>
   </form>;
 }
 
@@ -425,7 +424,7 @@ export function Donate(){
   const [items,setItems]=useState<RequestItem[]>(assistant?.items.length?requestItems(assistant.items):[donationResource]);
   const [photo,setPhoto]=useState('');
   const [loc,setLoc]=useState({...blankLocation,address:assistant?.locationHint||'',city:profile?.city||'',state:profile?.state||stateForCity(profile?.city)});
-  const [contact,setContact]=useState('');
+  const [contact,setContact]=useState(profile?.phone||'');
   const [instructions,setInstructions]=useState(assistant?.summary.slice(0,400)||'');
   const [error,setError]=useState('');
   const [uploading,setUploading]=useState(false);
@@ -436,6 +435,9 @@ export function Donate(){
   }
 
   async function submit(){
+    if(!contact.trim()){
+      setError('Enter your private contact for coordination.');return;
+    }
     if(items.some(item=>!item.category)){
       setError('Choose a resource category for each donation.');return;
     }
@@ -452,7 +454,7 @@ export function Donate(){
     try{
       const key=photo&&(photoKey||await uploadMedia('/media/photos/upload',await (await fetch(photo)).blob()));
       if(key&&key!==photoKey)setPhotoKey(key);
-      const saved=await action.run<{offers:Offer[]}>('/offers','POST',{items:items.map(item=>({...item,name:item.category})),location,contact,instructions,photoKey:key||undefined});
+      const saved=await action.run<{offers:Offer[]}>('/offers','POST',{items:items.map(item=>({...item,name:item.category})),location,contact:contact.trim(),instructions,photoKey:key||undefined});
       if(saved?.offers.length)go('/donations/track?offer='+saved.offers[0].id);
     }catch(failure){setError(message(failure))}
     finally{setUploading(false)}
@@ -471,7 +473,7 @@ export function Donate(){
       </section>)}
       <button className="inline" disabled={items.length>=15} onClick={()=>setItems(current=>[...current,donationResource])}>Add another category</button>
       <LocationFields label="Pickup location" value={loc} set={setLoc}/>
-      <label>Private contact for coordination (optional)<input maxLength={250} value={contact} onChange={e=>setContact(e.target.value)}/></label>
+      <label>Private contact for coordination (required)<input required maxLength={250} placeholder="Phone number or email" value={contact} onChange={e=>setContact(e.target.value)}/></label>
       <label>Any Other Info (optional)<textarea maxLength={400} value={instructions} onChange={e=>setInstructions(e.target.value)}/></label>
       <Status error={error||action.error}/><button className="btn" disabled={uploading||action.pending} onClick={()=>void submit()}>List donation <ArrowRight size={16}/></button>
     </section>
@@ -494,10 +496,58 @@ export function Track(){
     {d&&<div className="split"><PhotoPanel image={photo.data?.url||'pickup'} title={d.total+' '+d.name.toLowerCase()} sub={[d.location.area,formatTime(d.availableFrom)].filter(Boolean).join(' · ')}/>
       <section className="panel stack"><h2>{stages[stage]||d.status}</h2><ol className="timeline">{stages.map((label,i)=><li className={i<=stage?'complete':''} key={label}><Check size={15}/>{label}</li>)}</ol>
         <p>{d.available} available of {d.total}</p>
+        {d.contact&&<div className="fact"><b>Private contact</b>{d.contact}</div>}
+        {d.instructions&&<p>{d.instructions}</p>}
+        {['listed','accepted','scheduled'].includes(d.status)&&<EditDonation key={d.id} offer={d}/>}
         {d.organisationId&&<Link className="btn secondary" to={'/chats/offer-'+d.id}><MessageCircle size={17}/>Chat with organisation</Link>}
         {result.data?.filter(offer=>offer.id!==d.id).map(offer=><Row key={offer.id} title={offer.name} detail={offer.status} to={'/donations/track?offer='+offer.id}/>)}
       </section></div>}
   </>;
+}
+
+function EditDonation({offer}:{offer:Offer}){
+  const [editing,setEditing]=useState(false);
+  const [category,setCategory]=useState(offer.category);
+  const [quantity,setQuantity]=useState(offer.total);
+  const [contact,setContact]=useState(offer.contact||'');
+  const [instructions,setInstructions]=useState(offer.instructions||'');
+  const [loc,setLoc]=useState<LocationDraft>({...blankLocation,...offer.location,state:offer.location.state||'',address:offer.location.address||'',latitude:String(offer.location.latitude),longitude:String(offer.location.longitude)});
+  const [error,setError]=useState('');
+  const action=useAction();
+  const committed=offer.total-offer.available;
+  const canEditQuantity=offer.status==='listed';
+  const canEditResource=canEditQuantity&&!committed;
+  if(!editing)return <button className="btn secondary" onClick={()=>{
+    setCategory(offer.category);setQuantity(offer.total);setContact(offer.contact||'');setInstructions(offer.instructions||'');
+    setLoc({...blankLocation,...offer.location,state:offer.location.state||'',address:offer.location.address||'',latitude:String(offer.location.latitude),longitude:String(offer.location.longitude)});
+    setError('');action.setError('');setEditing(true);
+  }}>Edit donation</button>;
+  return <form className="stack" onSubmit={async event=>{
+    event.preventDefault();setError('');
+    try{
+      if(!contact.trim())throw new Error('Enter your private contact for coordination.');
+      const changes:Record<string,unknown>={contact:contact.trim(),instructions:instructions.trim()};
+      if(canEditQuantity&&quantity!==offer.total)changes.quantity=quantity;
+      if(canEditResource){
+        if(category!==offer.category)Object.assign(changes,{category,name:category});
+        const locationChanged=loc.latitude!==String(offer.location.latitude)||loc.longitude!==String(offer.location.longitude)||loc.address!==(offer.location.address||'')||loc.city!==offer.location.city||loc.area!==offer.location.area||loc.state!==(offer.location.state||'')||loc.landmark!==(offer.location.landmark||'');
+        if(locationChanged)changes.location=validLocation(loc);
+      }
+      if(await action.run('/offers/'+offer.id,'PATCH',changes))setEditing(false);
+    }catch(failure){setError(message(failure))}
+  }}>
+    <h3>Edit donation</h3>
+    {canEditResource&&<label>Resource category<select value={category} onChange={event=>setCategory(event.target.value)}>
+      {!donationCategories.some(item=>item.category===offer.category)&&<option>{offer.category}</option>}
+      {donationCategories.map(item=><option key={item.category} value={item.category}>{item.label}</option>)}
+    </select></label>}
+    {canEditQuantity&&<label>Quantity<input type="number" min={Math.max(1,committed)} max={10000} step={1} required value={quantity||''} onChange={event=>setQuantity(event.target.valueAsNumber||0)}/></label>}
+    {canEditResource&&<LocationFields label="Pickup location" value={loc} set={setLoc}/>}
+    <label>Private contact for coordination (required)<input required maxLength={250} value={contact} onChange={event=>setContact(event.target.value)}/></label>
+    <label>Any Other Info (optional)<textarea maxLength={400} value={instructions} onChange={event=>setInstructions(event.target.value)}/></label>
+    <Status error={error||action.error}/>
+    <div className="line"><button className="btn" disabled={action.pending}>Save donation</button><button type="button" className="inline" disabled={action.pending} onClick={()=>setEditing(false)}>Cancel</button></div>
+  </form>;
 }
 
 export function Contribution(){
