@@ -12,6 +12,17 @@ from .weather import Weather, exposure, priority
 from .import media
 
 
+def unspecified(item):
+    # Older records kept an unknown quantity as a total of zero.
+    return bool(item.get('quantityUnspecified')) or not item['total']
+
+
+def open_to_help(request):
+    # Browse lists hide requests nobody can help with any more: every item is fully pledged or delivered.
+    # Items whose quantity the reporter has not given yet still count as open.
+    return any(item['outstanding'] > 0 or not item['total'] for item in request['items'])
+
+
 class Community:
     def __init__(self, store, user=None, *, include_photo_urls=True):
         self.store = store
@@ -195,10 +206,13 @@ class Community:
                 request['photoPublic'] = data.get('photoPublic') is True
             items = []
             for line in lines:
-                total = integer(line, 'quantity') if line.get('quantity') is not None else 0
+                # Without a quantity the item is one unit of help: it is either still needed or done.
+                unspecified = line.get('quantity') is None
+                total = 1 if unspecified else integer(line, 'quantity')
                 items.append(record('item', requestId=request['id'], category=category(line),
                                     name=text(line, 'name'), specifications=text(line, 'specifications', 300, False),
-                                    total=total, outstanding=total, reserved=0, received=0, delivered=0))
+                                    total=total, outstanding=total, reserved=0, received=0, delivered=0,
+                                    quantityUnspecified=unspecified))
             request['itemIds'] = [line['id'] for line in items]
             fingerprint = [reporter, request['createdAt'][:10], beneficiary, request['description'].casefold(),
                            loc['area'].casefold(), loc['city'].casefold(),
@@ -230,7 +244,8 @@ class Community:
         value['additionalInfo'] = public_description(request.get('additionalInfo', ''),
                                                      (request['contact'], request['location']['address']))
         value['mine'] = request['reporterId'] == self.user.get('sub')
-        value['items'] = [{**public(item), 'status': request_status(item)} for item in values]
+        value['items'] = [{**public(item), 'status': request_status(item), 'quantityUnspecified': unspecified(item)}
+                          for item in values]
         value['fulfilled'] = all(item['status'] == 'fulfilled' for item in value['items'])
         return value
 
@@ -296,6 +311,8 @@ class Community:
                 continue
             if query.get('outstanding') == 'true' and not any(item['outstanding'] for item in value['items']):
                 continue
+            if query.get('open') == 'true' and not open_to_help(value):
+                continue
             result.append({**value, 'distance': round(km, 1) if km is not None else None})
         return sorted(result, key=lambda row: (row['distance'] or 0, priorities[row['priority']],
                                                not row.get('requiredBy'), row.get('requiredBy') or row['createdAt']))[:150]
@@ -327,7 +344,8 @@ class Community:
                 total = integer(data, 'quantity')
                 if total < item['reserved'] + item['delivered']:
                     raise Problem(409, 'Quantity cannot fall below amounts already committed or delivered.')
-                changes.append(({**item, 'total': total, 'outstanding': total - item['reserved'] - item['delivered']}, item))
+                changes.append(({**item, 'total': total, 'outstanding': total - item['reserved'] - item['delivered'],
+                                 'quantityUnspecified': False}, item))
             return changes, {'id': identifier}
 
         self.mutate('edit-request:' + identifier, token, data, prepare)
@@ -481,7 +499,7 @@ class Community:
         self.weather.read(public_location(offer['location']), fetch=True)
         for item in self.store.list('item'):
             request = requests.get(item['requestId'])
-            if (not request or request['reporterId'] == offer['donorId'] or not item['outstanding']
+            if (not request or request['reporterId'] == offer['donorId'] or not item['outstanding'] or unspecified(item)
                     or not self.compatible(offer, item, request)):
                 continue
             if offer['organisationId'] and request['organisationId'] not in (None, offer['organisationId']):
@@ -665,7 +683,8 @@ class Community:
         return {**public(allocation, 'donorId', 'createdBy', 'submittedBy', 'lastSender'),
                 'lastMessageMine': allocation.get('lastSender') == self.user_id(),
                 'item': {'id': item['id'], 'category': item['category'], 'name': item['name'], 'total': item['total'],
-                         'delivered': item['delivered'], 'outstanding': item['outstanding']},
+                         'delivered': item['delivered'], 'outstanding': item['outstanding'],
+                         'quantityUnspecified': unspecified(item)},
                 'location': public_location(request['location']),
                 'mine': donor, 'reporter': reporter, 'coordinator': organisation,
                 'collectionStatus': offer['status'] if pickup and organisation else None,

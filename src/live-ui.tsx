@@ -2,7 +2,7 @@ import {type Dispatch, type SetStateAction} from 'react';
 import {Link} from 'react-router-dom';
 import {Heart, MapPin} from 'lucide-react';
 import {Art, Count, Progress} from './shared';
-import {categories, type Location, type Need, type Resource} from './api';
+import {categories, type Item, type Location, type Need, type Resource} from './api';
 import {Status, useAction, useProfile} from './live';
 import PlaceSearch from './PlaceSearch';
 import {searchRadii, wholeCity} from './places';
@@ -25,18 +25,36 @@ export function SaveRequest({id, className}: {id: string; className?: string}) {
   </button><Status error={action.error}/></>;
 }
 
+// An item without a quantity is a single piece of help: it is only ever needed, under way, or done.
+export function noQuantity(item?: {quantityUnspecified?: boolean; total: number}) {
+  return Boolean(item && (item.quantityUnspecified || !item.total));
+}
+
+export function helpStatus(item: Item) {
+  if (item.status === 'fulfilled') return 'Completed';
+  return item.reserved || item.received || item.delivered ? 'Help on the way' : 'Still needed';
+}
+
+export function progressText(need: Need) {
+  const counted = need.items.filter(item => !noQuantity(item));
+  const sum = (key: 'delivered' | 'total' | 'outstanding' | 'reserved') => counted.reduce((total, item) => total + item[key], 0);
+  const unknown = need.items.filter(item => noQuantity(item));
+  return [
+    counted.length ? sum('delivered') + ' of ' + sum('total') + ' delivered · ' + sum('reserved') + ' pledged · ' + sum('outstanding') + ' available' : '',
+    ...unknown.map(item => need.items.length > 1 ? item.name + ': ' + helpStatus(item).toLowerCase() : helpStatus(item)),
+  ].filter(Boolean).join(' · ');
+}
+
 export function LiveNeedCard({need,showStatus=false}: {need: Need;showStatus?:boolean}) {
   const title = requestTitle(need);
   const delivered = need.items.reduce((sum, item) => sum + item.delivered, 0);
   const total = need.items.reduce((sum, item) => sum + item.total, 0);
-  const outstanding = need.items.reduce((sum, item) => sum + item.outstanding, 0);
-  const pledged = need.items.reduce((sum, item) => sum + item.reserved, 0);
   const path = '/requests/' + need.id;
   return <article className="need-card"><div className="picture"><Link to={path}><Art name={requestImage(need)} alt={title}/></Link>
     {need.urgent && <span className="urgent">● Urgent</span>}<SaveRequest className="save" id={need.id}/>
   </div><div className="need-copy"><small className="category">{[...new Set(need.items.map(item => item.category))].join(', ')}</small>
     <h3><Link to={path}>{title}</Link></h3><p className="meta"><MapPin size={15}/>{need.location.area}{need.distance != null && ' · ' + need.distance + ' km'}</p>
-    <Progress done={delivered} total={total}/><div className="card-foot"><small>{total?delivered+' of '+total+' delivered · '+pledged+' pledged · '+outstanding+' available':'Quantity unspecified'}</small><Link to={path}>View request ↗</Link>{showStatus&&<Link to={path+'?view=status'}>View status</Link>}</div>{need.mine&&<Link className="inline edit-request-link" to={path+'?edit=true'}>Edit request</Link>}</div>
+    <Progress done={delivered} total={total}/><div className="card-foot"><small>{progressText(need)}</small><Link to={path}>View request ↗</Link>{showStatus&&<Link to={path+'?view=status'}>View status</Link>}</div>{need.mine&&<Link className="inline edit-request-link" to={path+'?edit=true'}>Edit request</Link>}</div>
   </article>;
 }
 

@@ -39,6 +39,17 @@ class AIExtraction(unittest.TestCase):
         self.assertFalse({'urgent', 'beneficiaryCount', 'requiredBy'} & draft.keys())
         self.assertEqual((draft['items'][0]['category'], draft['items'][0]['quantity']), ('Blankets', None))
 
+    def test_offer_uses_donation_categories_and_preserves_item_details(self):
+        answer = {'locationHint': 'Sitapura, Jaipur',
+                  'items': [{'category': 'Blankets', 'name': 'Quilts', 'quantity': 2, 'specifications': 'Clean'},
+                            {'category': 'Clothes', 'name': 'Jackets', 'quantity': 5, 'specifications': 'Adult sizes'},
+                            {'category': 'Animal bedding', 'name': 'Dog beds', 'quantity': None}]}
+        draft = parse_extraction(json.dumps(answer), 'offer')
+        self.assertEqual(draft['items'][:2], answer['items'][:2])
+        self.assertEqual(draft['items'][2], {'category': 'Animal assistance', 'name': 'Dog beds',
+                                             'quantity': None, 'specifications': ''})
+        self.assertEqual(draft['locationHint'], 'Sitapura, Jaipur')
+
     def test_uses_only_api_gateway_access_token_claims(self):
         values = {'rawPath': '/ai/extract', 'headers': {'Authorization': 'Bearer local-reporter'},
                   'body': json.dumps({'mode': 'request', 'text': 'Two blankets'})}

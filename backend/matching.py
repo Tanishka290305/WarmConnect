@@ -39,7 +39,7 @@ def target(service, item_id):
 
 def eligible(org, item, request, offer):
     now = datetime.now(timezone.utc).isoformat()
-    return (offer['category'] == item['category'] and item['outstanding'] > 0
+    return (offer['category'] == item['category'] and item['outstanding'] > 0 and not item.get('quantityUnspecified')
             and offer['available'] > 0 and offer['organisationId'] in (None, org)
             and offer['delivery'] != 'personal' and offer['donorId'] != request['reporterId']
             and offer['status'] in ('listed', 'accepted', 'scheduled', 'collected')

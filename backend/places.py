@@ -48,6 +48,23 @@ def suggest(query):
 def resolve(query):
     result = lookup('get_place', PlaceId=text(query, 'id', 500),
                     IntendedUse='SingleUse' if query.get('preview') == 'true' else 'Storage')
+    return mapped_location(result)
+
+
+def reverse(data):
+    point = coordinates(data)
+    result = lookup('reverse_geocode', QueryPosition=[float(point['longitude']), float(point['latitude'])],
+                    QueryRadius=1000, MaxResults=5, IntendedUse='Storage')
+    for item in result.get('ResultItems', []):
+        try:
+            return mapped_location(item)
+        except Problem as exc:
+            if exc.status != 422:
+                raise
+    raise Problem(422, 'No usable address was found near your location. Search for an area or landmark.')
+
+
+def mapped_location(result):
     address = result.get('Address', {})
     position = result.get('Position', [])
     if address.get('Country', {}).get('Code3') != 'IND' or len(position) != 2:

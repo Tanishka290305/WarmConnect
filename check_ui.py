@@ -110,6 +110,30 @@ def verify_place_failure(browser):
     page.close()
 
 
+def verify_current_location(browser):
+    page = browser.new_page(viewport={'width': 390, 'height': 844},
+                            geolocation={'latitude': PLACE['latitude'], 'longitude': PLACE['longitude']},
+                            permissions=['geolocation'])
+
+    def reverse(route):
+        assert route.request.post_data_json == {'latitude': PLACE['latitude'], 'longitude': PLACE['longitude']}
+        route.fulfill(json=PLACE)
+
+    page.route('**/api/places/reverse', reverse)
+    fixture(page, 'reporter')
+    visit(page, '/request')
+    expect(page.get_by_role('heading', name='Address (required)', exact=True)).to_have_count(0)
+    current = page.get_by_role('button', name='Use my current location', exact=True)
+    expect(current).to_have_count(0)
+    page.get_by_role('textbox', name='Location', exact=True).click()
+    current.click()
+    expect(page.get_by_text(PLACE_LABEL, exact=True)).to_be_visible()
+    page.get_by_role('button',name='Change',exact=True).click()
+    pick_location(page)
+    expect(page.get_by_text(PLACE_LABEL, exact=True)).to_be_visible()
+    page.close()
+
+
 def verify_layouts(page):
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
@@ -321,6 +345,52 @@ def verify_request_autofill(browser):
     page.close()
 
 
+def verify_donation_autofill(browser):
+    page = browser.new_page(viewport={'width': 390, 'height': 844})
+    extraction = {'summary': 'Quilts and jackets available for donation.', 'questions': [],
+                  'beneficiary': '', 'locationHint': 'Sitapura, Jaipur',
+                  'items': [{'name': 'Quilts', 'category': 'Blankets', 'quantity': 2, 'specifications': 'Clean'},
+                            {'name': 'Jackets', 'category': 'Clothes', 'quantity': 5, 'specifications': 'Adult sizes'}]}
+    requests = []
+
+    def extract(route):
+        draft_request = route.request.post_data_json
+        assert draft_request['mode'] == 'offer'
+        requests.append(draft_request['text'])
+        route.fulfill(json=extraction)
+
+    page.route('**/api/ai/extract', extract)
+    mock_places(page)
+    fixture(page, 'donor')
+    visit(page, '/donate')
+    description = page.get_by_role('textbox', name='Describe your donation (optional)', exact=True)
+    description.fill('Two clean quilts and five adult jackets for pickup in Sitapura, Jaipur.')
+    page.get_by_role('button', name='Fill it automatically with AI').click()
+    categories = page.get_by_role('group', name='Resource category', exact=True)
+    expect(categories.nth(0).get_by_role('button', name='Blankets', exact=True)).to_have_attribute('aria-pressed', 'true')
+    expect(categories.nth(1).get_by_role('button', name='Clothes', exact=True)).to_have_attribute('aria-pressed', 'true')
+    quantities = page.get_by_label('Quantity', exact=True)
+    expect(quantities.nth(0)).to_have_value('2')
+    expect(quantities.nth(1)).to_have_value('5')
+    expect(page.get_by_label('Pickup location', exact=True)).to_have_value('Sitapura, Jaipur')
+    quantities.nth(0).fill('3')
+    page.get_by_label('Item details (optional)', exact=True).nth(1).fill('Adult sizes, packed separately')
+    description.fill('Clean quilts and adult jackets for pickup in Sitapura, Jaipur.')
+    expect(page.get_by_text('Review your items and confirm the pickup location.')).to_be_visible()
+    assert len(requests) == 2, requests
+    page.get_by_role('button', name='Sitapura, Jaipur, Rajasthan', exact=True).click()
+    page.get_by_label('Private contact for coordination (required)').fill('donor@example.invalid')
+    with page.expect_response(lambda response: urlsplit(response.url).path == '/api/offers' and
+                             response.request.method == 'POST') as saved:
+        page.get_by_role('button', name='List donation', exact=True).click()
+    assert saved.value.status == 201, saved.value.text()
+    offers = saved.value.json()['offers']
+    assert [(item['name'], item['total'], item['specifications']) for item in offers] == [
+        ('Quilts', 3, 'Clean'), ('Jackets', 5, 'Adult sizes, packed separately')]
+    page.wait_for_url('**/donations/track?offer=*')
+    page.close()
+
+
 def verify_smart_matching(browser):
     page = browser.new_page(viewport={'width': 1360, 'height': 900})
     tag = 'Winter bedding ' + uuid4().hex[:10]
@@ -380,10 +450,12 @@ if __name__ == '__main__':
     with sync_playwright() as browser_tools:
         browser = browser_tools.chromium.launch(channel='msedge', headless=True)
         verify_place_failure(browser)
+        verify_current_location(browser)
         verify_city_exploration(browser)
         verify_layouts(browser.new_page())
         verify_delivery(browser)
         verify_request_autofill(browser)
+        verify_donation_autofill(browser)
         verify_smart_matching(browser)
         verify_ngo_navigation(browser)
         verify_volunteering(browser)

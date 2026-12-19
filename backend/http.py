@@ -104,8 +104,8 @@ def routes(method, path, params, service, data, token):
     from . import matching
     request_routes = {
         ('GET', '/smart-matching'): lambda: matching.overview(service),
-        ('GET', '/requests'): lambda: service.requests(params),
-        ('GET', '/requests/nearby'): lambda: service.nearby_requests(params),
+        ('GET', '/requests'): lambda: service.requests({**params, 'open': 'true'}),
+        ('GET', '/requests/nearby'): lambda: service.nearby_requests({**params, 'open': 'true'}),
         ('GET', '/profile/requests'): lambda: service.requests({**params, 'mine': 'true'}),
         ('POST', '/requests'): lambda: service.create_request(data, token),
         ('GET', '/offers'): lambda: service.offers(params),
@@ -177,6 +177,8 @@ def handle_core(event, user):
         if method == 'GET' and path in ('/places/search', '/places/details'):
             lookup = places.suggest if path == '/places/search' else places.resolve
             return response(200, lookup(params))
+        if method == 'POST' and path == '/places/reverse':
+            return response(200, places.reverse(data))
         database = store()
         if path == '/profile' and user.get('sub') and not user.get('email'):
             saved = database.get('profile#' + user['sub'])

@@ -6,7 +6,7 @@ import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput,useApp} from './sh
 
 import {api,formatTime,message,safeReturnPath,signOut,uploadMedia,type Allocation,type AssistantReply,type ImpactData,type Need,type Profile as ProfileData,type RewardsData} from './api';
 import {Status,useAction,useAssistantPageContext,useLive,useProfile,useRemote} from './live';
-import {LiveNeedCard,requestTitle} from './live-ui';
+import {LiveNeedCard,noQuantity,requestTitle} from './live-ui';
 import {stateForCity} from './india-locations';
 import VoiceInput from './VoiceInput';
 import {certificatePdf,createCertificate} from './certificate';
@@ -240,13 +240,14 @@ export function Confirm(){
     {!signedIn&&<CTA to={'/signin?next='+encodeURIComponent('/confirm'+(id?'?allocation='+id:''))}>Sign in to review delivery</CTA>}
     <Status loading={rows.loading||n.loading} error={rows.error||n.error}/>
     {rows.data&&!row&&<p className="notice">No delivery is awaiting your confirmation.</p>}
-    {row&&item&&<div className="split"><div className="art-intro"><Art name="confirm"/><h2>Did you receive {row.pending} {item.name.toLowerCase()}?</h2></div>
+    {row&&item&&<div className="split"><div className="art-intro"><Art name="confirm"/><h2>{noQuantity(item)?'Did you receive the '+item.name.toLowerCase()+'?':'Did you receive '+row.pending+' '+item.name.toLowerCase()+'?'}</h2></div>
       <div className="panel stack"><h3>{item.name}</h3><p className="meta"><MapPin size={16}/>{[n.data?.location.area,formatTime(row.deliveryTime)].filter(Boolean).join(' · ')}</p>
+        {noQuantity(item)?<p>Confirm only if the help reached you. {item.name} will then be marked as completed.</p>:<>
         <div className="line"><b>Quantity received</b><Count value={quantity} min={0} max={pending} onChange={setQty}/></div>
         <h2>After confirmation</h2><Progress done={item.delivered+quantity} total={item.total}/>
-        <p>{item.delivered+quantity} of {item.total} delivered ? {item.outstanding} still available to pledge</p>
+        <p>{item.delivered+quantity} of {item.total} delivered · {item.outstanding} still available to pledge</p></>}
         <Status error={action.error}/>
-        <button className="btn" disabled={action.pending||!quantity} onClick={async()=>{if(await action.run('/allocations/'+row.id,'PATCH',{action:'confirm',quantity}))go('/my-requests')}}>Confirm {quantity} {item.name.toLowerCase()}</button>
+        <button className="btn" disabled={action.pending||!quantity} onClick={async()=>{if(await action.run('/allocations/'+row.id,'PATCH',{action:'confirm',quantity}))go('/my-requests')}}>{noQuantity(item)?'Yes, I received it':'Confirm '+quantity+' '+item.name.toLowerCase()}</button>
         <button className="btn secondary" disabled={action.pending} onClick={async()=>{if(await action.run('/allocations/'+row.id,'PATCH',{action:'return'}))go('/my-requests')}}>Return delivery for correction</button>
         <CTA secondary to={'/requests/'+row.requestId+'/coordination'}>View coordination details</CTA>
       </div></div>}

@@ -20,7 +20,7 @@ def grouping(database, query, weather):
     grouped = defaultdict(list)
     for item in database.list('item'):
         request = requests.get(item['requestId'])
-        if not request or not item['outstanding'] or (query.get('category') and item['category'] != query['category']):
+        if not request or not item['outstanding'] or item.get('quantityUnspecified') or (query.get('category') and item['category'] != query['category']):
             continue
         grouped[item['category'], request['location']['city'].casefold()].append((request, item))
     summaries = []

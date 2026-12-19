@@ -1,7 +1,7 @@
 import {useEffect, useId, useRef, useState} from 'react';
-import {MapPin} from 'lucide-react';
+import {LocateFixed, MapPin} from 'lucide-react';
 import {message, type Location} from './api';
-import {getPlace, searchPlaces, type PlaceSuggestion} from './places';
+import {getPlace, reversePlace, searchPlaces, type PlaceSuggestion} from './places';
 import './place-search.css';
 
 export default function PlaceSearch({label = 'Location', selected, initialQuery = '', onSelect}: {
@@ -16,6 +16,8 @@ export default function PlaceSearch({label = 'Location', selected, initialQuery 
   const previousInitialQuery = useRef(initialQuery);
   const [query, setQuery] = useState(initialQuery);
   const [editing, setEditing] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [selecting, setSelecting] = useState(false);
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
@@ -34,7 +36,7 @@ export default function PlaceSearch({label = 'Location', selected, initialQuery 
   }, [initialQuery, query, selected]);
 
   useEffect(() => {
-    if (!open || term.length < 3) return;
+    if (!open || selecting || term.length < 3) return;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setStatus('Searching locations...');
@@ -54,38 +56,63 @@ export default function PlaceSearch({label = 'Location', selected, initialQuery 
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [open, term]);
+  }, [open, selecting, term]);
 
   useEffect(() => () => request.current?.abort(), []);
 
-  async function select(suggestion: PlaceSuggestion) {
+  async function select(load: (signal: AbortSignal) => Promise<Location>, loading: string) {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    setStatus('Loading location...');
+    setSelecting(true);
+    setStatus(loading);
     setError('');
     try {
-      const place = await getPlace(suggestion.id, controller.signal);
+      const place = await load(controller.signal);
       if (controller.signal.aborted) return;
       onSelect(place);
       setEditing(false);
+      setFocused(false);
       setQuery('');
       setSuggestions([]);
     } catch (error) {
       if (!controller.signal.aborted) setError(message(error));
     } finally {
-      if (!controller.signal.aborted) setStatus('');
+      if (!controller.signal.aborted) {
+        setStatus('');
+        setSelecting(false);
+      }
     }
   }
 
-  return <div className="place-search">
+  function selectSuggestion(suggestion: PlaceSuggestion) {
+    return select(signal => getPlace(suggestion.id, signal), 'Loading location...');
+  }
+
+  function useCurrentLocation() {
+    void select(async signal => {
+      if (!navigator.geolocation) throw new Error('Location access is unavailable. Search for a place instead.');
+      const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, failure => reject(new Error(
+          failure.code === 1 ? 'Location permission was denied. Allow it in your browser or search for a place.'
+            : 'Could not get your current location. Try again or search for a place.',
+        )), {enableHighAccuracy: true, timeout: 12000, maximumAge: 0});
+      });
+      return reversePlace({latitude: position.coords.latitude, longitude: position.coords.longitude}, signal);
+    }, 'Finding your current location...');
+  }
+
+  return <div className="place-search" onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+  }}>
     <label htmlFor={open ? inputId : undefined}>{label}</label>
     {open ? <>
-      <input id={inputId} ref={input} value={query} maxLength={150} autoComplete="off"
+      <input id={inputId} ref={input} value={query} maxLength={150} autoComplete="off" onFocus={() => setFocused(true)}
         placeholder="Search an area, building or landmark" onChange={event => {
           const next = event.target.value;
           if (next.trim() !== term) {
             request.current?.abort();
+            setSelecting(false);
             setSuggestions([]);
             setError('');
             setStatus('');
@@ -95,21 +122,26 @@ export default function PlaceSearch({label = 'Location', selected, initialQuery 
         onKeyDown={event => {
           if (event.key === 'Enter') {
             event.preventDefault();
-            if (suggestions[0] && !status) void select(suggestions[0]);
+            if (suggestions[0] && !status) void selectSuggestion(suggestions[0]);
           }
         }}/>
-      {suggestions.length > 0 && <ul className="place-suggestions" aria-label="Matching locations">
+      {(focused || suggestions.length > 0) && <ul className="place-suggestions" aria-label="Matching locations">
+        {focused && <li><button type="button" disabled={selecting} onPointerDown={event => event.preventDefault()} onClick={useCurrentLocation}>
+          <LocateFixed size={16} aria-hidden="true"/>Use my current location
+        </button></li>}
         {suggestions.map(suggestion => <li key={suggestion.id}><button type="button"
-          disabled={Boolean(status)} onClick={() => void select(suggestion)}>
+          disabled={Boolean(status)} onClick={() => void selectSuggestion(suggestion)}>
           <MapPin size={16} aria-hidden="true"/>{suggestion.label}
         </button></li>)}
       </ul>}
-      {suggestions.length > 0 && <small><a className="inline" href="https://docs.aws.amazon.com/location/latest/developerguide/data-attribution.html"
+      {(suggestions.length > 0 || focused) && <small><a className="inline" href="https://docs.aws.amazon.com/location/latest/developerguide/data-attribution.html"
         target="_blank" rel="noreferrer">Location data sources</a></small>}
       {status && <small role="status">{status}</small>}
       {error && <small role="alert">{error}</small>}
       {selected && <button type="button" className="inline" onClick={() => {
         request.current?.abort();
+        setSelecting(false);
+        setFocused(false);
         setEditing(false);
         setQuery('');
         setSuggestions([]);

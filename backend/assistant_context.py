@@ -29,7 +29,8 @@ def locality(row):
 def request_summary(row):
     return {**compact(row, 'beneficiary priority urgent fulfilled requiredBy mine organisationId distance'),
             'location': locality(row), 'description': row.get('description', '')[:300],
-            'items': [compact(item, 'name category total outstanding reserved delivered status')
+            'items': [compact(item, 'name category status quantityUnspecified') if item.get('quantityUnspecified')
+                      else compact(item, 'name category total outstanding reserved delivered status')
                       for item in row['items']]}
 
 
@@ -207,7 +208,7 @@ class Retrieval:
 
     def needs(self):
         service = self.service
-        query = {'radius': 'all'}
+        query = {'radius': 'all', 'open': 'true'}
         if self.path in {'/nearby', '/map', '/volunteer'}:
             query.update({key: value for key, value in self.params.items()
                           if key in {'radius', 'latitude', 'longitude', 'category', 'priority', 'beneficiary', 'outstanding', 'city'}})
@@ -242,7 +243,8 @@ class Retrieval:
         result = Counter()
         for row in rows:
             for item in row['items']:
-                result[item['category']] += item['outstanding']
+                if not item.get('quantityUnspecified'):
+                    result[item['category']] += item['outstanding']
         return result
 
     def own_requests(self):

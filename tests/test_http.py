@@ -1,7 +1,25 @@
+import json
 import unittest
 from unittest.mock import patch
 
 from backend.http import core_handler
+
+
+class ReversePlaces(unittest.TestCase):
+    @patch('backend.places.lookup')
+    @patch('backend.http.store')
+    def test_current_position_resolves_to_an_indian_address_without_database_access(self, store, lookup):
+        lookup.return_value = {'ResultItems': [{'Address': {'Country': {'Code3': 'IND'},
+            'Locality': 'Jaipur', 'Region': {'Name': 'Rajasthan'}, 'SubDistrict': 'Sitapura',
+            'Label': 'Sitapura, Jaipur, Rajasthan'}, 'Position': [75.83, 26.78]}]}
+        event = {'rawPath': '/places/reverse', 'requestContext': {'http': {'method': 'POST'}},
+                 'body': json.dumps({'latitude': 26.78, 'longitude': 75.83})}
+        result = core_handler(event, None)
+        self.assertEqual(result['statusCode'], 200)
+        self.assertEqual(json.loads(result['body'])['city'], 'Jaipur')
+        lookup.assert_called_once_with('reverse_geocode', QueryPosition=[75.83, 26.78],
+                                       QueryRadius=1000, MaxResults=5, IntendedUse='Storage')
+        store.assert_not_called()
 
 
 class CrossOriginPreflight(unittest.TestCase):

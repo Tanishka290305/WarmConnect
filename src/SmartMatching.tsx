@@ -64,7 +64,7 @@ export default function SmartMatching({need}: {need: Need}) {
     {lines.length > 1 && <label>
       Requested item
       <select value={item.id} onChange={event => setId(event.target.value)}>
-        {lines.map(line => <option key={line.id} value={line.id}>{line.name} · {line.outstanding} needed</option>)}
+        {lines.map(line => <option key={line.id} value={line.id}>{line.name} · {line.quantityUnspecified ? 'quantity not specified' : line.outstanding + ' needed'}</option>)}
       </select>
     </label>}
     <Matcher key={item.id} need={need} item={item}/>
@@ -176,13 +176,13 @@ function Matcher({need, item}: {need: Need; item: Item}) {
     <div className="sm-summary">
       <MapPin size={20} aria-hidden="true"/>
       <div>
-        <h3>{item.outstanding ? item.outstanding + ' needed · ' + item.name : item.name}</h3>
+        <h3>{item.outstanding && !item.quantityUnspecified ? item.outstanding + ' needed · ' + item.name : item.name}</h3>
         <small>{placeLabel(need.location)}{need.requiredBy && ' · Needed by ' + formatTime(need.requiredBy)}</small>
       </div>
     </div>
     {success && <p role="status" className="notice">{success}</p>}
-    {item.outstanding === 0 ? <p className="notice">
-      {item.total ? 'All requested units are covered.' : 'Set the requested quantity before reserving donations.'}
+    {item.outstanding === 0 || item.quantityUnspecified ? <p className="notice">
+      {item.total && !item.quantityUnspecified ? 'All requested units are covered.' : 'Set the requested quantity before reserving donations.'}
     </p> : <>
       <div className="sm-controls">
         <div className="sm-switch" role="group" aria-label="Matching method">

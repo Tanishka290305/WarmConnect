@@ -41,6 +41,10 @@ export function getPlace(id: string, signal: AbortSignal, preview = false) {
   return api<Location>('/places/details?' + params, {signal});
 }
 
+export function reversePlace(point: Coordinates, signal: AbortSignal) {
+  return api<Location>('/places/reverse', {method: 'POST', body: point, signal});
+}
+
 export async function findCity(city: string, signal: AbortSignal) {
   const results = await searchPlaces(city, signal);
   const name = city.split(',')[0].trim().toLowerCase();

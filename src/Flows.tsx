@@ -6,7 +6,7 @@ import {ArrowRight,MapPin,Check,MessageCircle} from 'lucide-react';
 import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput} from './shared';
 import {api,formatTime,message,uploadMedia,type Allocation,type AssistantReply,type DemandGroup,type Extraction,type Location,type Match,type NearbyOffer,type Need,type Offer,type Opportunity,type Organisation,type RequestInput} from './api';
 import {Status,useAction,useAssistantPageContext,useCityCenter,useLive,useNearby,useProfile,useRemote} from './live';
-import {blankLocation,formatLocation,LiveNeedCard,localInputTime,LocationFields,NearbyRadiusSelect,requestImage,requestTitle,SaveRequest,toIso,validLocation,type LocationDraft} from './live-ui';
+import {blankLocation,formatLocation,helpStatus,LiveNeedCard,localInputTime,LocationFields,NearbyRadiusSelect,noQuantity,requestImage,requestTitle,SaveRequest,toIso,validLocation,type LocationDraft} from './live-ui';
 import {stateForCity} from './india-locations';
 import type {MapPoint} from './CommunityMap';
 import LazyMap from './LazyMap';
@@ -58,40 +58,24 @@ function validPhone(value:string){
   return /^\+?[0-9][0-9 ().-]*$/.test(phone)&&digits>=7&&digits<=15;
 }
 
-function requestItems(resources:readonly {category:string;quantity:number|null;name?:string;specifications?:string}[]):RequestItem[]{
+function itemsFromDraft(resources:readonly {category:string;quantity:number|null;name?:string;specifications?:string}[], options=requestCategories):RequestItem[]{
   return resources.map(item=>({
-    category:requestCategories.some(choice=>choice.category===item.category)?item.category:'',
+    category:options.some(choice=>choice.category===item.category)?item.category:'',
     quantity:item.quantity??0,name:item.name,specifications:item.specifications||undefined,
   }));
 }
 
-function useQuantitySuggestions(description:string,setItems:React.Dispatch<React.SetStateAction<RequestItem[]>>){
-  const {signedIn}=useLive();
-  const initial=useRef(description);
-  useEffect(()=>{
-    if(description===initial.current||!signedIn||description.trim().length<4)return;
-    const controller=new AbortController();
-    const timer=window.setTimeout(async()=>{
-      try{
-        const result=await api<Extraction>('/ai/extract',{method:'POST',body:{text:description,mode:'offer'},signal:controller.signal});
-        if(controller.signal.aborted||!result.items.length)return;
-        const suggested=requestItems(result.items).filter(row=>row.category);
-        if(!suggested.length)return;
-        setItems(rows=>{
-          if(rows.every(row=>!row.touched))return suggested;
-          return rows.map(row=>{
-            if(row.touched)return row;
-            const matches=suggested.filter(other=>other.category===row.category&&(!row.name||row.name===other.name));
-            return matches.length===1?matches[0]:row;
-          });
-        });
-      }catch{/* Optional suggestions never block manual entry. */}
-    },1000);
-    return ()=>{window.clearTimeout(timer);controller.abort()};
-  },[description,setItems,signedIn]);
+function mergeSuggestedItems(rows:RequestItem[],suggested:RequestItem[]){
+  if(!suggested.length)return rows;
+  if(rows.every(row=>!row.touched))return suggested;
+  return rows.map(row=>{
+    if(row.touched)return row;
+    const matches=suggested.filter(other=>other.category===row.category&&(!row.name||row.name===other.name));
+    return matches.length===1?matches[0]:row;
+  });
 }
 
-function useRequestDraftSuggestion(description:string,apply:(draft:Extraction)=>void){
+function useDraftSuggestion(description:string,mode:'request'|'offer',apply:(draft:Extraction)=>boolean){
   const {signedIn}=useLive();
   const initial=useRef(description);
   const trigger=useRef<()=>void>(null);
@@ -110,11 +94,11 @@ function useRequestDraftSuggestion(description:string,apply:(draft:Extraction)=>
       pending=true;
       setStatus({text:description,pending:true});
       try{
-        const result=await api<Extraction>('/ai/extract',{method:'POST',body:{text:description,mode:'request'},signal:controller.signal});
+        const result=await api<Extraction>('/ai/extract',{method:'POST',body:{text:description,mode},signal:controller.signal});
         if(controller.signal.aborted)return;
         cached=result;
-        apply(result);
-        setStatus({text:description,filled:result.items.length>0});
+        const filled=apply(result);
+        setStatus({text:description,filled});
       }catch(failure){
         if(!controller.signal.aborted)setStatus({text:description,error:message(failure)});
       }finally{
@@ -125,7 +109,7 @@ function useRequestDraftSuggestion(description:string,apply:(draft:Extraction)=>
       ?window.setTimeout(()=>void fill(),1000):undefined;
     trigger.current=()=>{window.clearTimeout(timer);void fill()};
     return ()=>{window.clearTimeout(timer);controller.abort();trigger.current=null};
-  },[description,signedIn,apply]);
+  },[description,mode,signedIn,apply]);
   return {fill:()=>trigger.current?.(),...(status?.text===description?status:undefined)};
 }
 
@@ -174,7 +158,7 @@ export function RequestForm(){
   const [who,setWho]=useState(requestBeneficiary(editing?.beneficiary || assistant?.beneficiary)||'Myself');
   const [items,setItems]=useState<RequestItem[]>(()=>{
     const resources=editing?.items || assistant?.items || [];
-    return resources.length?requestItems(resources):[requestResource];
+    return resources.length?itemsFromDraft(resources):[requestResource];
   });
   const [loc,setLoc]=useState<LocationDraft>(editing?{...editing.location,address:editing.location.address||editing.location.area,state:editing.location.state||stateForCity(editing.location.city),latitude:String(editing.location.latitude),longitude:String(editing.location.longitude)}:{...blankLocation,address:assistant?.locationHint||'',city:profile?.city || '',state:profile?.state||stateForCity(profile?.city)});
   const [desc,setDesc]=useState(editing?.description || assistant?.summary || '');
@@ -195,18 +179,11 @@ export function RequestForm(){
       requiredBy:localInputTime(suggestion.requiredBy),
       beneficiaryCount:suggestion.beneficiaryCount?.toString()||'',
     }));
-    const suggested=requestItems(suggestion.items).filter(row=>row.category);
-    if(!suggested.length)return;
-    setItems(rows=>{
-      if(rows.every(row=>!row.touched))return suggested;
-      return rows.map(row=>{
-        if(row.touched)return row;
-        const matches=suggested.filter(other=>other.category===row.category&&(!row.name||row.name===other.name));
-        return matches.length===1?matches[0]:row;
-      });
-    });
+    const suggested=itemsFromDraft(suggestion.items).filter(row=>row.category);
+    setItems(rows=>mergeSuggestedItems(rows,suggested));
+    return suggested.length>0;
   },[organisation]);
-  const suggestion=useRequestDraftSuggestion(desc,applyDraft);
+  const suggestion=useDraftSuggestion(desc,'request',applyDraft);
 
   function updateItem(index:number,changes:Partial<RequestItem>){
     setItems(current=>current.map((item,i)=>i===index?{...item,...changes,touched:true,...(changes.category&&changes.category!==item.category?{name:changes.category,specifications:undefined}:{})}:item));
@@ -271,7 +248,7 @@ export function RequestForm(){
       <label>Contact phone number (required)<input type="tel" autoComplete="tel" required maxLength={40} placeholder="Phone number" value={contact} onChange={e=>setContact(e.target.value)}/></label>
       <small>Signed-in users can see this number in your request details.</small>
       <label className="check"><input type="checkbox" checked={urg} onChange={e=>{changed.current.urgency=true;setUrg(e.target.checked)}}/> Urgent request</label>
-      {!organisation&&<section className="stack"><h3>Address (required)</h3><LocationFields value={loc} set={setLoc}/></section>}
+      {!organisation&&<LocationFields value={loc} set={setLoc}/>}
       <OptionalRequestFields value={optional} set={value=>{changed.current.optional=true;setOptional(value)}}/>
       {items.some(item=>['Medical assistance','Animal assistance'].includes(item.category))&&<p className="notice">Seek appropriate professional care for medical needs or injured animals.</p>}
       <Status loading={locationLoading} error={error}/><button className="btn" disabled={locationLoading} onClick={review}>Review request<ArrowRight size={17}/></button>
@@ -431,7 +408,7 @@ export function Detail(){
       {need.additionalInfo&&<div className="stack"><b>Any other information</b><p>{need.additionalInfo}</p></div>}
       {need.items.map(item=><div className="stack" key={item.id}><b>{item.name}</b>
         <Progress done={item.delivered} total={item.total}/>
-        <div className="fact">{item.total?<>{item.delivered} of {item.total} delivered · {item.reserved} pledged<b>{item.outstanding} available</b></>:"Quantity unspecified"}</div>
+        <div className="fact">{noQuantity(item)?<>Quantity not specified<b>{helpStatus(item)}</b></>:<>{item.delivered} of {item.total} delivered · {item.reserved} pledged<b>{item.outstanding} available</b></>}</div>
       </div>)}
       {!ngo&&need.items.some(item=>item.outstanding>0)&&<><small>Coordinate with the reporter before you travel.</small><CTA to={'/pledge/'+need.id}>Help</CTA></>}
       {(need.mine||(profile?.organisationId&&profile.organisationId===need.organisationId))&&<Link className="inline" to={'/requests/'+need.id+'/coordination'}>View coordination details</Link>}
@@ -455,14 +432,14 @@ function EditRequest({need,close}:{need:Need;close:()=>void}){
   const [error,setError]=useState('');
   const action=useAction();
   const item=need.items.find(value=>value.id===itemId);
-  const quantity=item?quantities[item.id]??item.total:0;
+  const quantity=item?quantities[item.id]??(noQuantity(item)?0:item.total):0;
   return <form className="stack" onSubmit={async e=>{
     e.preventDefault();
     try{
       if((contact.trim()||need.contactPhone)&&!validPhone(contact))throw new Error('Enter a valid contact phone number.');
       const edited=await action.run('/requests/'+need.id,'PATCH',{description,...checkedOptionalDetails(optional),urgent,
         ...(contact.trim()?{contact:contact.trim()}:{}),
-        ...(item&&quantity!==item.total?{itemId:item.id,quantity}:{})});
+        ...(item&&quantity>0&&(noQuantity(item)||quantity!==item.total)?{itemId:item.id,quantity}:{})});
       if(edited)close();
     }catch(failure){setError(message(failure))}
   }}>
@@ -475,8 +452,10 @@ function EditRequest({need,close}:{need:Need;close:()=>void}){
       {need.items.length>1&&<label>Resource<select value={item.id} onChange={e=>{setQuantities({});setItemId(e.target.value)}}>
         {need.items.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}
       </select></label>}
+      {noQuantity(item)?<label className="line quantity-field">Quantity (optional)<input type="text" aria-label="Quantity" inputMode="numeric" placeholder="Not specified" value={quantity||''}
+        onChange={e=>{const raw=e.target.value;if(/^\d{0,5}$/.test(raw)&&Number(raw)<=10000)setQuantities({[item.id]:Number(raw)})}}/></label>:
       <div className="line"><b>Update quantity</b><Count value={quantity} min={Math.max(1,item.reserved+item.delivered)} max={10000}
-        onChange={value=>setQuantities({[item.id]:value})}/></div>
+        onChange={value=>setQuantities({[item.id]:value})}/></div>}
     </>}
     <Status error={error||action.error}/><div className="line"><button className="btn" disabled={action.pending}>Save request</button><button type="button" className="inline" disabled={action.pending} onClick={close}>Cancel</button></div>
   </form>;
@@ -511,18 +490,24 @@ export function Donate(){
   const {data:profile}=useProfile();
   const go=useNavigate();
   const action=useAction();
-  const [items,setItems]=useState<RequestItem[]>(assistant?.items.length?requestItems(assistant.items):[donationResource]);
+  const [items,setItems]=useState<RequestItem[]>(assistant?.items.length?itemsFromDraft(assistant.items,donationCategories):[donationResource]);
   const [photo,setPhoto]=useState('');
   const [loc,setLoc]=useState({...blankLocation,address:assistant?.locationHint||'',city:profile?.city||'',state:profile?.state||stateForCity(profile?.city)});
   const [contact,setContact]=useState(profile?.phone||'');
   const [instructions,setInstructions]=useState(assistant?.summary.slice(0,400)||'');
-  useQuantitySuggestions(instructions,setItems);
+  const applyDraft=useCallback((draft:Extraction)=>{
+    setLoc(current=>current.latitude||current.longitude?current:{...current,address:draft.locationHint});
+    const suggested=itemsFromDraft(draft.items,donationCategories).filter(row=>row.category);
+    setItems(rows=>mergeSuggestedItems(rows,suggested));
+    return suggested.length>0;
+  },[]);
+  const suggestion=useDraftSuggestion(instructions,'offer',applyDraft);
   const [error,setError]=useState('');
   const [uploading,setUploading]=useState(false);
   const [photoKey,setPhotoKey]=useState('');
 
   function updateItem(index:number,changes:Partial<RequestItem>){
-    setItems(current=>current.map((item,i)=>i===index?{...item,...changes,touched:true,...(changes.category?{name:changes.category}:{})}:item));
+    setItems(current=>current.map((item,i)=>i===index?{...item,...changes,touched:true,...(changes.category&&changes.category!==item.category?{name:changes.category,specifications:undefined}:{})}:item));
   }
 
   async function submit(){
@@ -545,7 +530,7 @@ export function Donate(){
     try{
       const key=photo&&(photoKey||await uploadMedia('/media/photos/upload',await (await fetch(photo)).blob()));
       if(key&&key!==photoKey)setPhotoKey(key);
-      const saved=await action.run<{offers:Offer[]}>('/offers','POST',{items:items.map(item=>({category:item.category,name:item.name||item.category,quantity:item.quantity||null})),location,contact:contact.trim(),instructions,photoKey:key||undefined});
+      const saved=await action.run<{offers:Offer[]}>('/offers','POST',{items:items.map(item=>({category:item.category,name:item.name||item.category,quantity:item.quantity||null,specifications:item.specifications?.trim()})),location,contact:contact.trim(),instructions,photoKey:key||undefined});
       if(saved?.offers.length)go('/donations/track?offer='+saved.offers[0].id);
     }catch(failure){setError(message(failure))}
     finally{setUploading(false)}
@@ -554,18 +539,29 @@ export function Donate(){
   return <><Heading title="Donate supplies" sub="List the supplies you can donate." back="/offer"/><div className="split">
     <PhotoPanel image={photo||undefined} title="Donation photo" photoUpload={{photo,set:value=>{setPhoto(value);setPhotoKey('')},description:'Show the supplies you can donate',disabled:uploading||action.pending}}/>
     <section className="panel stack">
+      <div className="request-description">
+        <label>Describe your donation (optional)<textarea placeholder="For example, two quilts and five jackets in Sitapura, Jaipur" maxLength={400} value={instructions} onChange={e=>setInstructions(e.target.value)}/></label>
+        <VoiceInput iconOnly onText={value=>setInstructions(value.slice(0,400))}/>
+      </div>
+      <button className="btn secondary" disabled={!instructions.trim()||suggestion.pending||uploading||action.pending}
+        onClick={()=>{if(action.requireSignIn())suggestion.fill()}}>{suggestion.pending?'Filling automatically…':'Fill it automatically with AI'}</button>
+      <Status error={suggestion.error}/>
+      {suggestion.filled!==undefined&&<small role="status">{suggestion.filled
+        ?'Review your items and confirm the pickup location.'
+        :'Choose the supplies you can donate below.'}</small>}
       {items.map((item,index)=><section className="stack" key={index}>
         <h3>Resource category</h3>
         <div className="choices request-categories" role="group" aria-label="Resource category">
           {donationCategories.map(({category,label})=><button key={category} type="button" aria-pressed={category===item.category} className={category===item.category?'chosen':''} onClick={()=>updateItem(index,{category})}>{label}</button>)}
         </div>
         <label className="line quantity-field">{item.name||'Item'} quantity (optional)<input type="text" aria-label="Quantity" inputMode="numeric" placeholder="Unspecified" value={item.quantity||''} onChange={e=>{const raw=e.target.value;if(/^\d{0,5}$/.test(raw)&&(!raw||Number(raw)>0)&&Number(raw)<=10000)updateItem(index,{quantity:Number(raw)})}}/></label>
+        {item.specifications!==undefined&&<label>Item details (optional)<input value={item.specifications} maxLength={300}
+          onChange={e=>updateItem(index,{specifications:e.target.value})}/></label>}
         {items.length>1&&<button className="inline" onClick={()=>setItems(current=>current.filter((_,i)=>i!==index))}>Remove category</button>}
       </section>)}
       <button className="inline" disabled={items.length>=15} onClick={()=>setItems(current=>[...current,donationResource])}>Add another category</button>
       <LocationFields label="Pickup location" value={loc} set={setLoc}/>
       <label>Private contact for coordination (required)<input required maxLength={250} placeholder="Phone number or email" value={contact} onChange={e=>setContact(e.target.value)}/></label>
-      <label>Describe your donation (optional)<textarea placeholder="For example, two quilts and five jackets" maxLength={400} value={instructions} onChange={e=>setInstructions(e.target.value)}/></label>
       <Status error={error||action.error}/><button className="btn" disabled={uploading||action.pending} onClick={()=>void submit()}>List donation <ArrowRight size={16}/></button>
     </section>
   </div></>;
@@ -671,13 +667,15 @@ function PledgeForm({need}:{need:Need}){
     const saved=await action.run<{allocations:Allocation[]}>('/allocations','POST',{itemId:item.id,quantity});
     if(saved?.allocations.length)go(organisation?'/requests/'+need.id:'/commitment?allocation='+saved.allocations[0].id);
   }
-  return <><Heading title="Your contribution" back={'/requests/'+need.id}/><div className="split"><PhotoPanel image={requestImage(need)} title={requestTitle(need)} sub={item?item.delivered+' of '+item.total+' delivered':undefined}/><section className="panel stack">
-    <h2>How much can you bring?</h2>
+  const unknown=noQuantity(item);
+  return <><Heading title="Your contribution" back={'/requests/'+need.id}/><div className="split"><PhotoPanel image={requestImage(need)} title={requestTitle(need)} sub={!item?undefined:unknown?helpStatus(item):item.delivered+' of '+item.total+' delivered'}/><section className="panel stack">
+    <h2>{unknown?'Can you help with this?':'How much can you bring?'}</h2>
     {active.length>1&&<label>Resource<select value={item?.id} onChange={e=>{setChosen(e.target.value);setCount(1)}}>{active.map(row=><option value={row.id} key={row.id}>{row.name}</option>)}</select></label>}
-    {item?<><Choices items={['Some items','All '+remaining]} value={quantity===remaining?'All '+remaining:'Some items'} set={value=>setCount(value.startsWith('All')?remaining:1)}/>
-      <Count value={quantity} max={remaining} onChange={setCount}/><p>{remaining-quantity} still available after this pledge.</p>
+    {item?<>{unknown?<p>The reporter didn’t give a quantity. Bring what you can and agree the details with them.</p>:<>
+      <Choices items={['Some items','All '+remaining]} value={quantity===remaining?'All '+remaining:'Some items'} set={value=>setCount(value.startsWith('All')?remaining:1)}/>
+      <Count value={quantity} max={remaining} onChange={setCount}/><p>{remaining-quantity} still available after this pledge.</p></>}
       <p className="notice">Confirm the location with the reporter before you travel.</p><Status error={action.error}/>
-      <button className="btn" disabled={action.pending} onClick={()=>void submit()}>Pledge {quantity} {item.name.toLowerCase()}</button>
+      <button className="btn" disabled={action.pending} onClick={()=>void submit()}>{unknown?'I’ll help with '+item.name.toLowerCase():'Pledge '+quantity+' '+item.name.toLowerCase()}</button>
     </>:<p>All items are currently pledged or delivered.</p>}
   </section></div></>;
 }
@@ -692,14 +690,19 @@ export function Commitment(){
   return <><Heading title="My commitment" back={profile?.organisationId?'/ngo':'/volunteer'}/><Status {...result}/>
     {!signedIn&&<CTA to="/signin?next=%2Fcommitment">Sign in to see your commitments</CTA>}
     {current?<CommitmentPanel key={current.id} allocation={current}/>:result.data&&<p className="notice">You haven’t made a commitment yet.</p>}
-    {allocations.filter(item=>item.id!==current?.id).map(item=><Row key={item.id} title={item.deliveryTime?formatTime(item.deliveryTime):'Pledged '+item.quantity+' '+(item.item?.name||'items').toLowerCase()} detail={item.status} to={'/commitment?allocation='+item.id}/>)}
+    {allocations.filter(item=>item.id!==current?.id).map(item=><Row key={item.id} title={item.deliveryTime?formatTime(item.deliveryTime):pledgeLabel(item)} detail={item.status} to={'/commitment?allocation='+item.id}/>)}
   </>;
+}
+
+function pledgeLabel(allocation:Allocation){
+  const name=(allocation.item?.name||'items').toLowerCase();
+  return noQuantity(allocation.item)?'Helping with '+name:'Pledged '+allocation.quantity+' '+name;
 }
 
 function CommitmentPanel({allocation}:{allocation:Allocation}){
   const result=useRemote<Need>('/requests/'+allocation.requestId);
   const item=result.data?.items.find(value=>value.id===allocation.itemId);
-  return <><Status {...result}/>{item&&<div className="split"><PhotoPanel image="deliver" title={'You pledged '+allocation.quantity+' '+item.name.toLowerCase()} sub={[result.data?.location.area,formatTime(allocation.deliveryTime)].filter(Boolean).join(' · ')}/><div className="panel stack">
+  return <><Status {...result}/>{item&&<div className="split"><PhotoPanel image="deliver" title={noQuantity(item)?'You’re helping with '+item.name.toLowerCase():'You pledged '+allocation.quantity+' '+item.name.toLowerCase()} sub={[result.data?.location.area,formatTime(allocation.deliveryTime)].filter(Boolean).join(' · ')}/><div className="panel stack">
     <Row to={'/requests/'+allocation.requestId+'/coordination'} title="Contact reporter"/>
     <ContributionActions allocation={allocation}/>
   </div></div>}</>;
@@ -737,7 +740,7 @@ function AssignmentTimeline({allocation:a}:{allocation:Allocation}){
   ];
   const next=steps.findIndex(step=>!step.done);
   return <article className="stack assignment-tracker">
-    <h3>{a.quantity} {a.item?.name||'items'}</h3>
+    <h3>{noQuantity(a.item)?a.item?.name:a.quantity+' '+(a.item?.name||'items')}</h3>
     <ol aria-label="Assignment timeline">{steps.map((step,i)=><li key={step.label}
       aria-current={!cancelled&&i===next?'step':undefined} className={step.done?'complete':''}>
       <span aria-hidden="true">{step.done?'✓':i+1}</span>{step.label}</li>)}</ol>
@@ -755,14 +758,15 @@ function ContributionActions({allocation}:{allocation:Allocation}){
   const action=useAction();
   const remaining=allocation.received>0?Math.min(allocation.reserved,allocation.received):allocation.reserved;
   const [count,setCount]=useState(1);
+  const unknown=noQuantity(allocation.item);
   return <>
     <Row to={'/chats/'+allocation.id} title="Message about this contribution"/>
-    <h2>Update delivery</h2><p>{allocation.delivered} confirmed of {allocation.quantity} pledged</p>
-    {allocation.pending>0&&<p className="notice">{allocation.pending} awaiting confirmation.</p>}
+    <h2>Update delivery</h2><p>{unknown?(allocation.delivered?'Delivery confirmed':'Not delivered yet'):allocation.delivered+' confirmed of '+allocation.quantity+' pledged'}</p>
+    {allocation.pending>0&&<p className="notice">{unknown?'Waiting for the reporter to confirm.':allocation.pending+' awaiting confirmation.'}</p>}
     {allocation.canConfirm&&<CTA to={'/confirm?allocation='+allocation.id}>Review delivery</CTA>}
-    {(allocation.canSubmit||allocation.canReceive)&&<><p>{allocation.canReceive?'How many items were collected or delivered?':'How many did you deliver?'}</p><Count value={Math.min(count,allocation.reserved)} max={allocation.reserved} onChange={setCount}/></>}
+    {!unknown&&(allocation.canSubmit||allocation.canReceive)&&<><p>{allocation.canReceive?'How many items were collected or delivered?':'How many did you deliver?'}</p><Count value={Math.min(count,allocation.reserved)} max={allocation.reserved} onChange={setCount}/></>}
     {allocation.canSubmit&&<>
-      <button className="btn" disabled={action.pending} onClick={()=>void action.run('/allocations/'+allocation.id,'PATCH',{action:'submit',quantity:Math.min(count,remaining)})}>Submit for confirmation</button>
+      <button className="btn" disabled={action.pending} onClick={()=>void action.run('/allocations/'+allocation.id,'PATCH',{action:'submit',quantity:Math.min(count,remaining)})}>{unknown?'Mark as delivered':'Submit for confirmation'}</button>
     </>}
     {allocation.canReceive&&<button className="btn secondary" disabled={action.pending} onClick={()=>void action.run('/allocations/'+allocation.id,'PATCH',{action:'receive',quantity:Math.min(count,allocation.reserved-allocation.pending-allocation.received)})}>Mark received</button>}
     {allocation.canCancel&&<button className="inline" disabled={action.pending} onClick={()=>void action.run('/allocations/'+allocation.id,'PATCH',{action:'cancel'})}>Cancel remaining pledge</button>}

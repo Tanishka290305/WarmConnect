@@ -21,6 +21,7 @@ export type Item = {
   received: number;
   delivered: number;
   status: string;
+  quantityUnspecified?: boolean;
 };
 
 export type Need = {
@@ -168,7 +169,7 @@ export type Allocation = {
   matchType?: string;
   collectionStatus?: string | null;
   collectionMethod?: string | null;
-  item?: {id:string; name:string; category:string; total:number; delivered:number; outstanding:number};
+  item?: {id:string; name:string; category:string; total:number; delivered:number; outstanding:number; quantityUnspecified?:boolean};
   location?: Location;
   id: string;
   itemId: string;

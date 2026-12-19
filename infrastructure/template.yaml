@@ -239,7 +239,7 @@ Resources:
         Project: WarmConnect
 
   ApiStage:
-    DependsOn: [PlaceSearchRoute, PlaceDetailsRoute]
+    DependsOn: [PlaceSearchRoute, PlaceDetailsRoute, PlaceReverseRoute]
     Type: AWS::ApiGatewayV2::Stage
     Properties:
       ApiId: !Ref HttpApi
@@ -253,6 +253,9 @@ Resources:
           ThrottlingBurstLimit: 12
           ThrottlingRateLimit: 5
         'GET /places/details':
+          ThrottlingBurstLimit: 8
+          ThrottlingRateLimit: 3
+        'POST /places/reverse':
           ThrottlingBurstLimit: 8
           ThrottlingRateLimit: 3
       Tags:
@@ -373,6 +376,15 @@ Resources:
     Properties:
       ApiId: !Ref HttpApi
       RouteKey: GET /places/details
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${CoreIntegration}'
+
+  PlaceReverseRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: CoreApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: POST /places/reverse
       AuthorizationType: NONE
       Target: !Sub 'integrations/${CoreIntegration}'
 

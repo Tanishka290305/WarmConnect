@@ -6,7 +6,8 @@
       "Effect": "Allow",
       "Action": [
         "geo-places:Suggest",
-        "geo-places:GetPlace"
+        "geo-places:GetPlace",
+        "geo-places:ReverseGeocode"
       ],
       "Resource": "arn:aws:geo-places:ap-south-1::provider/default"
     }
