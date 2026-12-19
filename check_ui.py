@@ -46,7 +46,7 @@ def mock_places(page):
 def pick_location(page, name='Location'):
     mock_places(page)
     address = page.locator('details').filter(has=page.locator('summary', has_text='Address (required)'))
-    if name == 'Location' and address.count() and not address.get_attribute('open'):
+    if name == 'Location' and address.count() and address.get_attribute('open') is None:
         address.locator('summary').click()
     page.get_by_role('textbox', name=name, exact=True).fill('Sitapura')
     page.get_by_role('button', name='Sitapura, Rajasthan', exact=True).click()
