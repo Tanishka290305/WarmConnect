@@ -8,6 +8,10 @@ from functools import lru_cache
 from urllib.error import URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import boto3
+from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
+
 from .domain import Problem
 from . import opportunities, places
 from . import media, messages, voice
@@ -55,15 +59,28 @@ class RejectRedirect(HTTPRedirectHandler):
         return None
 
 
+@lru_cache(maxsize=1)
+def cognito_client():
+    # GetUser is authorised by the access token; short limits keep the profile request within the Lambda timeout.
+    return boto3.client('cognito-idp', config=Config(connect_timeout=2, read_timeout=4, retries={'max_attempts': 2}))
+
+
 def profile_attributes(user, headers):
     endpoint = os.environ.get('WARMCONNECT_COGNITO_USERINFO_URL', '')
-    if not endpoint.startswith('https://') or not headers.get('authorization', '').startswith('Bearer '):
+    bearer = headers.get('authorization', '')
+    if not bearer.startswith('Bearer '):
         return user
-    request = Request(endpoint, headers={'Authorization': headers['authorization'], 'Accept': 'application/json'})
     try:
-        with build_opener(RejectRedirect).open(request, timeout=4) as result:
-            values = json.loads(result.read(8192))
-    except (URLError, ValueError, TimeoutError):
+        if 'aws.cognito.signin.user.admin' in user.get('scope', '').split():
+            result = cognito_client().get_user(AccessToken=bearer[7:])
+            values = {entry['Name']: entry['Value'] for entry in result['UserAttributes']}
+        elif endpoint.startswith('https://'):
+            request = Request(endpoint, headers={'Authorization': bearer, 'Accept': 'application/json'})
+            with build_opener(RejectRedirect).open(request, timeout=4) as result:
+                values = json.loads(result.read(8192))
+        else:
+            return user
+    except (BotoCoreError, ClientError, URLError, ValueError, TimeoutError):
         logger.warning('Cognito returned unavailable profile attributes')
         return user
     if not isinstance(values, dict) or values.get('sub') != user.get('sub'):

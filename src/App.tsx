@@ -6,7 +6,8 @@ import {Art,Brand,Store} from './shared';
 import {RequestForm,Review,Discover,Detail,Offer,Donate,Track,Contribution,Commitment,Ngo,Pickup,Distribution,Coordination} from './Flows';
 import {Assistant,AssistantPopup,VoiceUpdate,Chats,Conversation,MyRequests,Confirm,Impact,Rewards,Certificate,Profile,Notifications,Settings} from './Community';
 
-import {cognitoEnabled,finishSignIn,localAuth,message,safeReturnPath,signIn,signInLocally,signOut,type ImpactData,type Profile as ProfileData} from './api';
+import {cognitoEnabled,finishSignIn,localAuth,message,safeReturnPath,signInLocally,signOut,type ImpactData,type Profile as ProfileData} from './api';
+import EmailSignIn from './EmailSignIn';
 import {LiveProvider,Status,useAction,useCityCenter,useLive,useNearby,useProfile,useRemote} from './live';
 import {browsingCity,browsingPlace,rememberPlace,type BrowsePlace} from './places';
 import PlaceSearch from './PlaceSearch';
@@ -41,22 +42,15 @@ function Signin(){
   const go=useNavigate();
   const {search}=useLocation();
   const {signedIn,syncSession}=useLive();
-  const [email,setEmail]=useState('');
-  const [error,setError]=useState('');
-  const [pending,setPending]=useState(false);
   const next=new URLSearchParams(search).get('next');
   const destination=safeReturnPath(next);
   return <div className="login"><section>
     <Art name="heart"/><h1>Welcome</h1><p>Sign in or create an account to use WarmConnect.</p>
     {signedIn?<Link className="btn" to={destination}>Continue <ArrowRight size={16}/></Link>:
-      <form onSubmit={async e=>{e.preventDefault();setPending(true);setError('');try{await signIn(email,destination)}catch(failure){setError(message(failure));setPending(false)}}}>
-        <label>Email address<input required type="email" autoComplete="email" placeholder="Enter your email" value={email} onChange={e=>setEmail(e.target.value)}/></label>
-        <button className="btn" disabled={pending||!cognitoEnabled}>Continue <ArrowRight size={16}/></button>
-      </form>}
+      <EmailSignIn onSignedIn={()=>{syncSession();go(destination,{replace:true})}}/>}
     {!cognitoEnabled&&!signedIn&&<p className="notice">Email sign-in will be available after AWS configuration.</p>}
     {localAuth&&<div className="stack"><p className="notice">Local test accounts</p>{(['reporter','donor','donor-two','ngo'] as const).map(role=>
       <button key={role} className="btn secondary" onClick={()=>{signInLocally(role);syncSession();go(destination)}}>Continue as {role}</button>)}</div>}
-    <Status error={error}/>
   </section><Art name="winter" alt="WarmConnect community illustration"/></div>
 }
 

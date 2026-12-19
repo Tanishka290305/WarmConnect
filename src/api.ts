@@ -1,3 +1,5 @@
+import {cognito} from './cognito';
+
 export type Location = {
   latitude: number;
   longitude: number;
@@ -195,10 +197,10 @@ const flowKey = 'warmconnect.sign-in';
 const callback = () => location.origin + '/signin/callback';
 
 type TokenResult = {access_token: string; refresh_token?: string; expires_in: number};
-type Session = {access: string; refresh?: string; expires: number; local?: boolean};
+type Session = {access: string; refresh?: string; expires: number; local?: boolean; native?: boolean};
 type Flow = {state: string; verifier: string; returnTo: string};
 
-export const cognitoEnabled = Boolean(cognitoDomain && clientId);
+export const cognitoEnabled = Boolean(clientId);
 export const localAuth = import.meta.env.DEV && import.meta.env.VITE_WARMCONNECT_LOCAL_AUTH === 'true'
   && ['localhost', '127.0.0.1'].includes(location.hostname);
 
@@ -238,8 +240,6 @@ export function signInLocally(role: 'reporter' | 'donor' | 'donor-two' | 'ngo') 
   setSession({access: 'local-' + role, expires: Number.MAX_SAFE_INTEGER, local: true});
 }
 
-const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-
 export function safeReturnPath(value:string|null){
   if(!value?.startsWith('/'))return '/home';
   try{
@@ -248,17 +248,19 @@ export function safeReturnPath(value:string|null){
   }catch{return '/home'}
 }
 
-export async function signIn(email: string, returnTo: string) {
-  if (!cognitoEnabled) throw new Error('Email sign-in is unavailable until AWS hosting is configured.');
-  const state = base64url(crypto.getRandomValues(new Uint8Array(32)));
-  const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
-  const flow: Flow = {state, verifier, returnTo};
-  sessionStorage.setItem(flowKey, JSON.stringify(flow));
-  const search = new URLSearchParams({response_type: 'code', client_id: clientId, redirect_uri: callback(),
-    scope: 'openid email profile', state, code_challenge: base64url(new Uint8Array(digest)),
-    code_challenge_method: 'S256', login_hint: email});
-  location.assign(cognitoDomain + '/oauth2/authorize?' + search);
+export type PasswordChallenge = {username: string; session: string};
+
+export async function signIn(email: string, password: string, challenge?: PasswordChallenge) {
+  const result = challenge
+    ? await cognito('RespondToAuthChallenge', {ChallengeName: 'NEW_PASSWORD_REQUIRED', Session: challenge.session,
+      ChallengeResponses: {USERNAME: challenge.username, NEW_PASSWORD: password}})
+    : await cognito('InitiateAuth', {AuthFlow: 'USER_PASSWORD_AUTH', AuthParameters: {USERNAME: email, PASSWORD: password}});
+  if (result.ChallengeName === 'NEW_PASSWORD_REQUIRED' && result.Session) {
+    return {username: result.ChallengeParameters?.USER_ID_FOR_SRP || result.ChallengeParameters?.USERNAME || email, session: result.Session};
+  }
+  const tokens = result.AuthenticationResult;
+  if (!tokens?.AccessToken) throw new Error('Cognito requested an additional sign-in step. Contact the WarmConnect team.');
+  setSession({access: tokens.AccessToken, refresh: tokens.RefreshToken, expires: Date.now() + tokens.ExpiresIn * 1000, native: true});
 }
 
 async function exchange(params: URLSearchParams) {
@@ -291,7 +293,9 @@ export function finishSignIn() {
 export function signOut() {
   const session = getSession();
   setSession(null);
-  if (session && !session.local && cognitoEnabled) {
+  if (session?.native && session.refresh) {
+    void cognito('RevokeToken', {Token: session.refresh}).catch(() => {});
+  } else if (session && !session.local && !session.native && cognitoDomain) {
     location.assign(cognitoDomain + '/logout?' + new URLSearchParams({client_id: clientId, logout_uri: location.origin + '/signin'}));
   }
 }
@@ -308,9 +312,16 @@ async function accessToken() {
   if (!refreshPromise) {
     refreshPromise = (async () => {
       try {
-        const token = await exchange(new URLSearchParams({grant_type: 'refresh_token', refresh_token: session.refresh!}));
+        let token: TokenResult;
+        if (session.native) {
+          const {AuthenticationResult: result} = await cognito('InitiateAuth', {AuthFlow: 'REFRESH_TOKEN_AUTH', AuthParameters: {REFRESH_TOKEN: session.refresh}});
+          if (!result?.AccessToken) throw new Error('Your session expired. Please sign in again.');
+          token = {access_token: result.AccessToken, refresh_token: result.RefreshToken, expires_in: result.ExpiresIn};
+        } else {
+          token = await exchange(new URLSearchParams({grant_type: 'refresh_token', refresh_token: session.refresh!}));
+        }
         if (getSession()?.access !== session.access) throw new Error('The sign-in session changed.');
-        setSession({access: token.access_token, refresh: token.refresh_token || session.refresh,
+        setSession({...session, access: token.access_token, refresh: token.refresh_token || session.refresh,
           expires: Date.now() + token.expires_in * 1000});
         return token.access_token;
       } catch (error) {

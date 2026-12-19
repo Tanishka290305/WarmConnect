@@ -147,6 +147,7 @@ Resources:
       GenerateSecret: false
       PreventUserExistenceErrors: ENABLED
       EnableTokenRevocation: true
+      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_USER_SRP_AUTH, ALLOW_CUSTOM_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
       AllowedOAuthFlowsUserPoolClient: true
       AllowedOAuthFlows: [code]
       AllowedOAuthScopes: [openid, email, profile]
@@ -312,7 +313,7 @@ Resources:
       RouteKey: '$default'
       AuthorizationType: JWT
       AuthorizerId: !Ref CognitoAuthorizer
-      AuthorizationScopes: [openid]
+      AuthorizationScopes: [openid, aws.cognito.signin.user.admin]
       Target: !Sub 'integrations/${CoreIntegration}'
 
   AiExtractRoute:
@@ -323,7 +324,7 @@ Resources:
       RouteKey: POST /ai/extract
       AuthorizationType: JWT
       AuthorizerId: !Ref CognitoAuthorizer
-      AuthorizationScopes: [openid]
+      AuthorizationScopes: [openid, aws.cognito.signin.user.admin]
       Target: !Sub 'integrations/${AiIntegration}'
 
   AiAssistantRoute:
@@ -334,7 +335,7 @@ Resources:
       RouteKey: POST /ai/assistant
       AuthorizationType: JWT
       AuthorizerId: !Ref CognitoAuthorizer
-      AuthorizationScopes: [openid]
+      AuthorizationScopes: [openid, aws.cognito.signin.user.admin]
       Target: !Sub 'integrations/${AiIntegration}'
 
   AiAudioRoute:
@@ -345,7 +346,7 @@ Resources:
       RouteKey: 'ANY /ai/audio/{proxy+}'
       AuthorizationType: JWT
       AuthorizerId: !Ref CognitoAuthorizer
-      AuthorizationScopes: [openid]
+      AuthorizationScopes: [openid, aws.cognito.signin.user.admin]
       Target: !Sub 'integrations/${AiIntegration}'
 
   PreflightRoute:
