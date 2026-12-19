@@ -119,8 +119,13 @@ export function useAction() {
   return {pending, error, setError, run, requireSignIn};
 }
 
+// Errors show as short red text where they happen and take no space otherwise.
+export function ErrorText({error}: {error?: string}) {
+  return error ? <p className="error-text" role="alert">{error}</p> : null;
+}
+
 export function Status({loading, error}: {loading?: boolean; error?: string}) {
-  if (error) return <p className="notice" role="alert">{error}</p>;
+  if (error) return <ErrorText error={error}/>;
   return loading ? <p className="notice" role="status">Loading…</p> : null;
 }
 

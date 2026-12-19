@@ -251,7 +251,6 @@ export function RequestForm(){
       <label className="check"><input type="checkbox" checked={urg} onChange={e=>{changed.current.urgency=true;setUrg(e.target.checked)}}/> Urgent request</label>
       {!organisation&&<LocationFields value={loc} set={setLoc}/>}
       <OptionalRequestFields value={optional} set={value=>{changed.current.optional=true;setOptional(value)}}/>
-      {items.some(item=>['Medical assistance','Animal assistance'].includes(item.category))&&<p className="notice">Seek appropriate professional care for medical needs or injured animals.</p>}
       <Status loading={locationLoading} error={error}/><button className="btn" disabled={locationLoading} onClick={review}>Review request<ArrowRight size={17}/></button>
     </section></div></>;
 }
@@ -288,8 +287,7 @@ export function Review(){
     <div className="line"><h2>Request summary</h2><Link className="inline" state={{photo}} to={back+'?edit'}>Edit</Link></div>
     {Object.entries(facts).map(([label,value])=><div className="fact" key={label}><b>{label}</b>{value}</div>)}
     {d.items.map((item,index)=><div className="fact" key={index}><b>{item.name}</b>
-      <span>{item.quantity||'Unspecified'}{item.specifications&&' · '+item.specifications}</span></div>)}
-    <p className="notice">The state and city are public. Any uploaded photo appears on the request listing. Addresses and coordination contacts are shared with authorised participants.</p><Status error={error||action.error}/>
+      <span>{item.quantity||'Unspecified'}{item.specifications&&' · '+item.specifications}</span></div>)}<Status error={error||action.error}/>
     <button className="btn" disabled={pending||action.pending} onClick={()=>void post()}>Post request <ArrowRight size={17}/></button>
   </section></div></>;
 }
@@ -720,7 +718,7 @@ function PledgeForm({need}:{need:Need}){
     {item?<>{unknown?<p>The reporter didn’t give a quantity. Bring what you can and agree the details with them.</p>:<>
       <Choices items={['Some items','All '+remaining]} value={quantity===remaining?'All '+remaining:'Some items'} set={value=>setCount(value.startsWith('All')?remaining:1)}/>
       <Count value={quantity} max={remaining} onChange={setCount}/><p>{remaining-quantity} still available after this pledge.</p></>}
-      <p className="notice">Confirm the location with the reporter before you travel.</p><Status error={action.error}/>
+      <Status error={action.error}/>
       <button className="btn" disabled={action.pending} onClick={()=>void submit()}>{unknown?'I’ll help with '+item.name.toLowerCase():'Pledge '+quantity+' '+item.name.toLowerCase()}</button>
     </>:<p>All items are currently pledged or delivered.</p>}
   </section></div></>;
@@ -952,7 +950,7 @@ function MatchPlan({offer,matches}:{offer:Offer;matches:Match[]}){
     {!matches.length&&<p>No compatible requests with outstanding quantities.</p>}
   </section><section className="panel stack"><h2>{sum} of {offer.available} allocated</h2><Progress done={sum} total={Math.max(offer.available,1)}/>
     <label>Delivery time<input type="datetime-local" value={time} onChange={e=>setTime(e.target.value)}/></label>
-    <p className="notice">Review these allocations and confirm locations with reporters.</p><Status error={error||action.error}/>
+    <Status error={error||action.error}/>
     <button className="btn" disabled={!sum||sum>offer.available||action.pending} onClick={()=>void submit()}>Save delivery plan</button>
   </section></div>;
 }

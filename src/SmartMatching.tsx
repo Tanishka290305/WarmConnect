@@ -3,7 +3,7 @@ import {MapPin, PackageCheck, SlidersHorizontal} from 'lucide-react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {Progress} from './shared';
-import {useRemote, useAction, Status} from './live';
+import {useRemote, useAction, ErrorText, Status} from './live';
 import {formatTime, type Item, type Need, type Location} from './api';
 import './smart-matching.css';
 
@@ -243,7 +243,7 @@ function Matcher({need, item}: {need: Need; item: Item}) {
           ))}
           {plan.length === 0 && <p className="sm-hint">Choose an offer below to start a reservation.</p>}
           <Status error={action.error}/>
-          {plan.length > MAX_OFFERS && <p className="notice" role="alert">Choose up to {MAX_OFFERS} offers per reservation.</p>}
+          <ErrorText error={plan.length > MAX_OFFERS ? 'Choose up to ' + MAX_OFFERS + ' offers per reservation.' : undefined}/>
           {plan.length > 0 && <div className="sm-reserve">
             <small>Reserved units are held for this request. Arrange collection and delivery after reserving.</small>
             <button type="button" className="btn" disabled={action.pending || plan.length > MAX_OFFERS} onClick={() => void reserve()}>

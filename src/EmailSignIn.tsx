@@ -2,6 +2,7 @@ import {useState, type FormEvent} from 'react';
 import {ArrowRight} from 'lucide-react';
 import {cognitoEnabled, message, signIn, type PasswordChallenge} from './api';
 import {cognito} from './cognito';
+import {ErrorText} from './live';
 
 const actions = {
   login: 'Sign in', signup: 'Create account', verify: 'Verify email',
@@ -105,7 +106,7 @@ export default function EmailSignIn({onSignedIn}: {onSignedIn: () => void}) {
         minLength={newPassword ? 12 : undefined} value={password} onChange={e => setPassword(e.target.value)}/>
       {newPassword && <small>Use at least 12 characters, including uppercase, lowercase, a number and a symbol.</small>}
     </label>}
-    {error && <p className="notice" role="alert">{error}</p>}
+    <ErrorText error={error}/>
     <button className="btn" disabled={pending || !cognitoEnabled}>{actions[step]} <ArrowRight size={16}/></button>
     {step === 'login' ? <div className="row">
       <button type="button" className="inline" disabled={pending} onClick={() => show('forgot')}>Forgot password?</button>
