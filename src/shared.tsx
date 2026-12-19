@@ -1,5 +1,5 @@
 import {createContext,useContext,useRef,useState,type ReactNode} from 'react';
-import {Link} from 'react-router-dom';
+import {Link,useNavigate} from 'react-router-dom';
 import {ArrowUpRight,ChevronLeft,Heart,Camera} from 'lucide-react';
 import {useProfile} from './live';
 
@@ -8,14 +8,19 @@ export const useApp=()=>useContext(Store);
 export function Art({name,alt='',className=''}:{name:string,alt?:string,className?:string}){const photo=name.startsWith('data:')||name.startsWith('https://')||name.startsWith('/api/media/local/');return <img className={'art '+className} alt={alt} src={photo?name:'/assets/'+name+'.webp'} referrerPolicy="no-referrer"/>}
 export function Brand({to='/'}:{to?:string}){return <Link className="brand" to={to}><span><Heart size={22} fill="currentColor"/></span>WarmConnect</Link>}
 export function CTA({to,children,secondary=false}:{to:string,children:ReactNode,secondary?:boolean}){return <Link className={'btn '+(secondary?'secondary':'')} to={to}>{children}<ArrowUpRight size={17}/></Link>}
-export function BackLink({to}:{to:string}){
-  return <Link className="back" to={to} aria-label="Back" title="Back"><ChevronLeft size={24} strokeWidth={2.4} aria-hidden="true"/></Link>;
+export function BackLink({to,useHistory=false}:{to:string;useHistory?:boolean}){
+  const navigate=useNavigate();
+  const icon=<ChevronLeft size={24} strokeWidth={2.4} aria-hidden="true"/>;
+  if(useHistory&&window.history.state?.idx>0){
+    return <button type="button" className="back" onClick={()=>navigate(-1)} aria-label="Back" title="Back">{icon}</button>;
+  }
+  return <Link className="back" to={to} aria-label="Back" title="Back">{icon}</Link>;
 }
-export function Heading({title,sub,back}:{title:string,sub?:string,back?:string|false}){
+export function Heading({title,sub,back,historyBack=false}:{title:string,sub?:string,back?:string|false,historyBack?:boolean}){
   const {data:profile}=useProfile();
   const destination=back??(profile?.organisationId?'/ngo':'/home');
   return <div className="page-heading">
-    {destination&&<BackLink to={destination}/>}
+    {destination&&<BackLink to={destination} useHistory={historyBack}/>}
     <div className="page-heading-copy"><h1>{title}</h1>{sub&&<p>{sub}</p>}</div>
   </div>;
 }

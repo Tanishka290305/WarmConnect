@@ -187,10 +187,10 @@ export function Chats(){
   const result=useRemote<ConversationSummary[]>(signedIn?'/conversations':null,8000);
   const rows=result.data?.filter(row=>[row.title,row.topic,row.lastMessage].filter(Boolean).join(' ').toLowerCase().includes(search.trim().toLowerCase())
     &&(tab==='All'||row.unread));
-  return <><Heading title="Chats"/><div className="panel narrow stack">
+  return <><div className="chats-heading"><Heading title="Chats"/>{signedIn&&<Choices items={['All','Unread']} value={tab} set={setTab}/>}</div><div className="panel narrow stack">
     {!signedIn&&<CTA to="/signin?next=%2Fchats">Sign in to see your conversations</CTA>}
     {signedIn&&<><input aria-label="Search messages" placeholder="Search messages" value={search} onChange={e=>setSearch(e.target.value)}/>
-      <Choices items={['All','Unread']} value={tab} set={setTab}/><Status {...result}/>
+      <Status {...result}/>
       {rows?.map(row=><Link className="person conversation-row" key={row.id} to={'/chats/'+row.id}><Art name="chat"/>
         <span><b>{row.title}</b><small>{row.topic}</small>{row.lastMessage&&<small>{row.lastMessage}</small>}</span>
         {row.unread&&<i className="unread"/>}<MessageCircle size={18}/></Link>)}
@@ -228,7 +228,7 @@ export function MyRequests(){
   const allocations=useRemote<Allocation[]>(signedIn?'/allocations':null);
   const list=requests.data?.filter(need=>need.fulfilled===(tab==='Closed'))||[];
   const pending=allocations.data?.filter(item=>item.canConfirm&&item.pending>0)||[];
-  return <><Heading title="My requests" back="/profile"/>
+  return <><Heading title="My requests" back="/profile" historyBack/>
     {!signedIn&&<CTA to="/signin?next=%2Fmy-requests">Sign in to see your requests</CTA>}
     {signedIn&&<div className="toolbar"><Choices items={['Active','Closed']} value={tab} set={set}/></div>}
     <Status loading={requests.loading||allocations.loading} error={requests.error||allocations.error}/>

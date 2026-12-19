@@ -177,7 +177,7 @@ function Site(){const {pathname,search,state}=useLocation();const go=useNavigate
   const legacyTab=pathname==='/ngo'?new URLSearchParams(search).get('tab'):null;
   if(ngo&&legacyTab==='Requests')return <Navigate to="/ngo/requests" replace/>;
   if(ngo&&legacyTab?.toLowerCase()==='grouped demand')return <Navigate to="/ngo/grouped-demand" replace/>;
-  if(pathname==='/ai')return <main className="assistant-screen"><Assistant/></main>;
+  if(pathname==='/ai')return <><main className="assistant-screen"><Assistant/></main><nav className={'mobile-nav'+(ngo?' ngo-mobile-nav':'')} aria-label="Mobile navigation">{(ngo?ngoMobileNav:nav).map(([title,path,Icon])=><NavLink key={path} to={path} end={path==='/ngo'} state={path==='/ai'?{page}:undefined}><Icon size={20}/>{title}</NavLink>)}</nav></>;
   return <><Header ngo={ngo}/><main className="wrap"><Routes>
 <Route path="/" element={<Navigate to="/home" replace/>}/><Route path="/home" element={<Dashboard/>}/>
 <Route path="/request" element={<RequestForm/>}/><Route path="/report" element={<Navigate to="/request" replace/>}/><Route path="/review" element={<Review/>}/>

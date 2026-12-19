@@ -33,6 +33,7 @@ body:has(.profile-screen) header {
 }
 
 .profile-screen .points {
+  border: 1px solid #000;
   background: var(--sun);
   color: var(--ink);
 }

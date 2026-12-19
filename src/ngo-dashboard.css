@@ -11,7 +11,6 @@ body:has(.ngo-dashboard-screen) header { background: #fff; }
 
 .ngo-dashboard-screen .ngo-hero { background: #fff4cc; }
 .ngo-dashboard-screen .ngo-hero + .toolbar { margin-top: 20px; }
-.ngo-requests-tools .btn { border-color: var(--sun); }
 .ngo-requests-tools .btn.secondary { border-color: var(--line); }
 .ngo-requests-tools .btn.secondary:hover { background: var(--paper); }
 
@@ -101,7 +100,7 @@ body:has(.ngo-dashboard-screen) header { background: #fff; }
   font-weight: 650;
   white-space: nowrap;
 }
-.ngo-donation-action.primary { border-color: var(--sun); background: var(--sun); }
+.ngo-donation-action.primary { border-color: #000; background: var(--sun); }
 .ngo-donation-action:hover { background: var(--paper); }
 .ngo-donation-action.primary:hover { background: #f3cf27; border-color: #f3cf27; }
 .ngo-donation-photo-error { grid-column: 1 / -1; }
@@ -125,7 +124,7 @@ body:has(.ngo-dashboard-screen) header { background: #fff; }
 .ngo-request-info small { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .ngo-request-actions { display: flex; flex-wrap: wrap; align-items: center; grid-column: 1 / -1; gap: 6px; }
 .ngo-request-save { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
-.ngo-request-save:hover, .ngo-request-save[aria-pressed='true'] { background: #fff3c6; }
+.ngo-request-save:hover, .ngo-request-save[aria-pressed='true'] { border-color: #000; background: #fff3c6; }
 .ngo-request-actions .notice { width: 100%; font-size: 12px; }
 
 @media (max-width: 1050px) {
