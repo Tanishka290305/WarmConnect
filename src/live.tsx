@@ -141,6 +141,7 @@ export function useNearby(city: string, radius?: number, origin?: Coordinates, c
   filters?: {priority: string; beneficiary: string; outstanding: boolean}) {
   const params = new URLSearchParams({city});
   if (radius !== undefined && origin) {
+    params.delete('city');
     params.set('radius', String(radius));
     params.set('latitude', String(origin.latitude));
     params.set('longitude', String(origin.longitude));

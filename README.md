@@ -37,6 +37,20 @@ Use Node 22, Python 3.13, and [DynamoDB Local](https://docs.aws.amazon.com/amazo
 
 Protected calls use a Cognito bearer access token. Send an `Idempotency-Key` with each write. Reuse the same key and body when retrying that action. The API returns a conflict when an item's available quantity has changed. Review the returned availability before sending a new reservation. Public location responses contain approximate coordinates and locality. Request-specific coordination requires an authorised participant.
 
+## Place search
+
+Type an Indian area, address or landmark and choose a result. WarmConnect uses
+Amazon Location Places in Mumbai. Nearby requests and volunteer opportunities
+use the selected coordinates for distance filters. The request and donation
+forms keep private contact and address details under the existing access rules.
+
+`GET /places/search?q=Sitapura` returns suggestions. `GET /places/details?id=...`
+resolves a choice. For live lookups from a local API, run it with your approved
+AWS profile and set `AWS_REGION=ap-south-1`. The core Lambda role uses
+[`infrastructure/iam/14-places-read.json`](infrastructure/iam/14-places-read.json).
+Suggestion calls and selected-place lookups are metered separately. Saved
+location details use the AWS Storage pricing tier.
+
 ## Deploy to AWS
 
 Follow the [IAM and console guide](docs/aws-iam-console.md) first. Use the approved AWS profile, a Mumbai artifact bucket, and the named CloudFormation execution role. Build and lint locally before creating a change set.

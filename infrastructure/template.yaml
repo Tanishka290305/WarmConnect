@@ -237,6 +237,7 @@ Resources:
         Project: WarmConnect
 
   ApiStage:
+    DependsOn: [PlaceSearchRoute, PlaceDetailsRoute]
     Type: AWS::ApiGatewayV2::Stage
     Properties:
       ApiId: !Ref HttpApi
@@ -245,6 +246,13 @@ Resources:
       DefaultRouteSettings:
         ThrottlingBurstLimit: 30
         ThrottlingRateLimit: 15
+      RouteSettings:
+        'GET /places/search':
+          ThrottlingBurstLimit: 12
+          ThrottlingRateLimit: 5
+        'GET /places/details':
+          ThrottlingBurstLimit: 8
+          ThrottlingRateLimit: 3
       Tags:
         Project: WarmConnect
 
@@ -345,6 +353,24 @@ Resources:
     Properties:
       ApiId: !Ref HttpApi
       RouteKey: 'OPTIONS /{proxy+}'
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${CoreIntegration}'
+
+  PlaceSearchRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: CoreApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: GET /places/search
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${CoreIntegration}'
+
+  PlaceDetailsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: CoreApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: GET /places/details
       AuthorizationType: NONE
       Target: !Sub 'integrations/${CoreIntegration}'
 

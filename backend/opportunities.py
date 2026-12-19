@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from .domain import Problem, integer, location, public, record, text, timestamp
+from .domain import Problem, coordinates, distance, integer, location, public, record, text, timestamp
 
 
 CATEGORIES = {'Blanket distribution', 'Winter clothing collection', 'Food distribution',
@@ -20,6 +20,13 @@ def view(service, opportunity, subject=None):
 def discover(service, query, personalised=False):
     subject = service.user_id() if personalised else None
     city = query.get('city', '').strip().casefold()
+    origin = coordinates(query) if 'latitude' in query or 'longitude' in query else None
+    try:
+        radius = int(query.get('radius', 10))
+        if origin and not 1 <= radius <= 100:
+            raise ValueError()
+    except ValueError as exc:
+        raise Problem(400, 'Radius must be between 1 and 100 km.') from exc
     starts = timestamp(query, 'from') if query.get('from') else ''
     ends = timestamp(query, 'until') if query.get('until') else ''
     if starts and ends and starts > ends:
@@ -28,6 +35,7 @@ def discover(service, query, personalised=False):
     matches = (row for row in service.store.list('opportunity')
                if row['status'] == 'open' and row['endsAt'] > now
                and (not city or city in (row['location']['city'].casefold(), row['location']['area'].casefold()))
+               and (origin is None or distance(origin, row['location']) <= radius)
                and (not query.get('category') or row['category'] == query['category'])
                and (not starts or row['startsAt'] >= starts)
                and (not ends or row['endsAt'] <= ends))

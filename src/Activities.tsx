@@ -1,7 +1,8 @@
+import PlaceSearch from './PlaceSearch';
 import {useState} from 'react';
 import {useNavigate,useParams} from 'react-router-dom';
 import {ArrowRight,Clock,MapPin,Users} from 'lucide-react';
-import {formatTime,message,type Opportunity} from './api';
+import {formatTime,message,type Location,type Opportunity} from './api';
 import {Status,useAction,useAssistantPageContext,useLive,useProfile,useRemote} from './live';
 import {blankLocation,formatLocation,LocationFields,toIso,validLocation} from './live-ui';
 import {Art,CTA,Heading,Row} from './shared';
@@ -12,12 +13,16 @@ const categories=['Blanket distribution','Winter clothing collection','Food dist
 export function Opportunities(){
   const {signedIn}=useLive();
   const profile=useProfile();
-  const [city,setCity]=useState('');
+  const [place,setPlace]=useState<Location>();
   const [category,setCategory]=useState('');
   const [from,setFrom]=useState('');
   const [until,setUntil]=useState('');
   const params = new URLSearchParams();
-  if(city.trim())params.set('city',city.trim());
+  if(place){
+    params.set('latitude',String(place.latitude));
+    params.set('longitude',String(place.longitude));
+    params.set('radius','10');
+  }
   if(category)params.set('category',category);
   if(from)params.set('from',new Date(from+'T00:00').toISOString());
   if(until)params.set('until',new Date(until+'T23:59').toISOString());
@@ -25,7 +30,7 @@ export function Opportunities(){
   const result=useRemote<Opportunity[]>((signedIn?'/profile':'')+'/opportunities?'+params);
   return <><Heading title="Volunteer opportunities" sub="Join a winter assistance activity organised by your community." back="/volunteer"/>
     <div className="toolbar">
-      <label>City or locality<input value={city} onChange={e=>setCity(e.target.value)} placeholder={profile.data?.city||'Any city'}/></label>
+      <PlaceSearch label="Explore location" selected={place?formatLocation(place):undefined} onSelect={setPlace}/>
       <label>Category<select value={category} onChange={e=>setCategory(e.target.value)}><option value="">All categories</option>
         {categories.map(value=><option key={value}>{value}</option>)}</select></label>
       <label>Available from<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label>

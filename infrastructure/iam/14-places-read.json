@@ -1,0 +1,14 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "MumbaiPlaceSearch",
+      "Effect": "Allow",
+      "Action": [
+        "geo-places:Suggest",
+        "geo-places:GetPlace"
+      ],
+      "Resource": "arn:aws:geo-places:ap-south-1::provider/default"
+    }
+  ]
+}

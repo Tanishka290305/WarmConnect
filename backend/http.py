@@ -9,7 +9,7 @@ from urllib.error import URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .domain import Problem
-from . import opportunities
+from . import opportunities, places
 from . import media, messages, voice
 from .insights import contribution_summary
 from .service import Community
@@ -153,6 +153,9 @@ def handle_core(event, user):
         headers = {key.lower(): value for key, value in (event.get('headers') or {}).items()}
         token = headers.get('idempotency-key', '')
         data = body(event) if method in {'POST', 'PATCH'} else {}
+        if method == 'GET' and path in ('/places/search', '/places/details'):
+            lookup = places.suggest if path == '/places/search' else places.resolve
+            return response(200, lookup(params))
         database = store()
         if path == '/profile' and user.get('sub') and not user.get('email'):
             saved = database.get('profile#' + user['sub'])

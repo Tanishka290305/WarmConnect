@@ -1,12 +1,11 @@
-import {useEffect, useRef, useState, type Dispatch, type SetStateAction} from 'react';
+import {type Dispatch, type SetStateAction} from 'react';
 import {Link} from 'react-router-dom';
 import {Heart, MapPin} from 'lucide-react';
 import {Art, Count, Progress} from './shared';
-import {categories, message, type Location, type Need, type Resource} from './api';
+import {categories, type Location, type Need, type Resource} from './api';
 import {Status, useAction, useProfile} from './live';
-import LazyMap from './LazyMap';
-import {citiesByState} from './india-locations';
-import {addressAt, browserLocation, findCity, searchRadii, wholeCity, type Coordinates} from './places';
+import PlaceSearch from './PlaceSearch';
+import {searchRadii, wholeCity} from './places';
 
 export function requestTitle(need: Need) {
   return need.items.map(item => item.name).join(', ') + ' needed in ' + need.location.area;
@@ -41,28 +40,31 @@ export function LiveNeedCard({need}: {need: Need}) {
   </article>;
 }
 
-export type LocationDraft = Omit<Location, 'latitude' | 'longitude' | 'state' | 'area' | 'address'> & {
+export type LocationDraft = Omit<Location, 'latitude' | 'longitude' | 'state' | 'address'> & {
   latitude: string;
   longitude: string;
   state: string;
   address: string;
 };
 
-export const blankLocation: LocationDraft = {state: '', city: '', latitude: '', longitude: '', address: '', landmark: ''};
+export const blankLocation: LocationDraft = {state: '', city: '', area: '', latitude: '', longitude: '', address: '', landmark: ''};
 
 export function validLocation(value: LocationDraft): Location {
   const latitude = Number(value.latitude);
   const longitude = Number(value.longitude);
-  if (!value.address.trim() || !value.state.trim() || !value.city.trim() || !value.latitude.trim() || !value.longitude.trim()
+  if (!value.address.trim() || !value.city.trim() || !value.latitude.trim() || !value.longitude.trim()
     || !Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
-    throw new Error('Enter an area or address, select a state and city, then choose a point on the map or use your current location.');
+    throw new Error('Search for a location and choose a result.');
   }
   const city = value.city.trim();
-  return {...value, area: city, city, state: value.state.trim(), address: value.address.trim(), latitude, longitude};
+  return {...value, area: value.area?.trim() || city, city, state: value.state.trim(), address: value.address.trim(), latitude, longitude};
 }
 
-export function formatLocation(location: Location, includeAddress = false) {
-  return [...new Set([includeAddress ? location.address : '', location.area, location.city, location.state].filter(Boolean))].join(', ');
+export function formatLocation(location: Pick<Location, 'area' | 'city' | 'state' | 'address'>, includeAddress = false) {
+  const address = includeAddress ? location.address?.trim() : '';
+  const addressParts = new Set(address?.split(',').map(part => part.trim().toLowerCase()));
+  const areas = [location.area, location.city, location.state].filter(part => part && !addressParts.has(part.toLowerCase()));
+  return [...new Set([address, ...areas].filter(Boolean))].join(', ');
 }
 
 export function NearbyRadiusSelect({value, set}: {value?: number; set: (radius?: number) => void}) {
@@ -72,116 +74,20 @@ export function NearbyRadiusSelect({value, set}: {value?: number; set: (radius?:
   </select>;
 }
 
-export function StateCityFields({state, city, set, disabled = false}: {
-  state: string;
-  city: string;
-  set: (state: string, city: string) => void;
-  disabled?: boolean;
-}) {
-  const [other, setOther] = useState(false);
-  const cities = citiesByState[state] || [];
-  const custom = other || (Boolean(city) && !cities.includes(city));
-  return <>
-    <label>State<select aria-label="State" disabled={disabled} value={state} onChange={e => {setOther(false); set(e.target.value, '');}}>
-      <option value="">Select state or union territory</option>
-      {Object.keys(citiesByState).map(name => <option key={name}>{name}</option>)}
-    </select></label>
-    <label>City<select aria-label="City" disabled={disabled || !state} value={custom ? 'other' : city} onChange={e => {
-      setOther(e.target.value === 'other');
-      set(state, e.target.value === 'other' ? '' : e.target.value);
-    }}>
-      <option value="">Select city</option>
-      {cities.map(name => <option key={name}>{name}</option>)}
-      <option value="other">Other city or town</option>
-    </select></label>
-    {custom && <label>City or town name<input maxLength={150} disabled={disabled} value={city} onChange={e => set(state, e.target.value)}/></label>}
-  </>;
-}
-
-export function LocationFields({value, set, addressLabel = 'Area / address', publicAddress = false}: {
+export function LocationFields({value, set, label = 'Location', publicAddress = false}: {
   value: LocationDraft;
   set: Dispatch<SetStateAction<LocationDraft>>;
-  addressLabel?: string;
+  label?: string;
   publicAddress?: boolean;
 }) {
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState('');
-  const [showMap, setShowMap] = useState(true);
-  const [center, setCenter] = useState<Coordinates | undefined>(() => value.latitude && value.longitude
-    ? {latitude: Number(value.latitude), longitude: Number(value.longitude)}
-    : undefined);
-  const lookup = useRef<AbortController>(null);
-  useEffect(() => () => lookup.current?.abort(), []);
-  const latitude = Number(value.latitude);
-  const longitude = Number(value.longitude);
-  const picked = Boolean(value.latitude && value.longitude && Number.isFinite(latitude) && Number.isFinite(longitude)
-    && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180);
-
-  function startLookup(label: string) {
-    lookup.current?.abort();
-    const controller = new AbortController();
-    lookup.current = controller;
-    setError('');
-    setBusy(label);
-    return controller;
-  }
-
-  async function pick(point?: Coordinates) {
-    const {signal} = startLookup(point ? 'Finding address…' : 'Finding your location…');
-    try {
-      const location = point || await browserLocation();
-      if (signal.aborted) return;
-      set(current => ({...current, state: '', city: '', address: '',
-        latitude: location.latitude.toFixed(6), longitude: location.longitude.toFixed(6)}));
-      if (!point) {
-        setCenter(location);
-        setShowMap(true);
-      }
-      const place = await addressAt(location, signal);
-      if (!signal.aborted) set(current => ({...current, state: place.state, city: place.city, address: place.address || place.area}));
-    } catch (failure) {
-      if (!signal.aborted) setError(message(failure) + ' Enter the state, city and area or address manually if needed.');
-    } finally {
-      if (!signal.aborted) setBusy('');
-    }
-  }
-
-  async function centerOnCity() {
-    const {signal} = startLookup('Finding city…');
-    try {
-      const location = await findCity(value.city.trim(), signal);
-      if (!signal.aborted) setCenter(location);
-    } catch (failure) {
-      if (!signal.aborted) setError(message(failure));
-    } finally {
-      if (!signal.aborted) setBusy('');
-    }
-  }
-
+  const selected = value.latitude && value.longitude ? formatLocation(value, true) : '';
   return <>
-    <StateCityFields state={value.state} city={value.city} disabled={Boolean(busy)} set={(state, city) => set({...value, state, city})}/>
-    <label>{addressLabel}<input required maxLength={250} disabled={Boolean(busy)} value={value.address} onChange={e => set({...value, address: e.target.value})}/></label>
-    <small>{publicAddress ? 'This location will appear on the activity listing.' : 'The state and city are public. The address is shared with authorised participants.'}</small>
-    <button className="btn secondary" type="button" disabled={Boolean(busy)} onClick={() => void pick()}><MapPin size={16}/> Use my current location</button>
-    <button className="inline" type="button" aria-expanded={showMap} onClick={() => setShowMap(current => !current)}><MapPin size={16}/>{showMap ? 'Hide map' : 'Choose on map'}</button>
-    {showMap && <div className="map">
-      <LazyMap initial={center} onPick={(latitude, longitude) => void pick({latitude, longitude})}
-        points={picked ? [{id: 'location', title: 'Selected location', latitude: Number(value.latitude), longitude: Number(value.longitude)}] : []} selected="location"/>
-      <div className="map-pins">
-        <span>{picked ? 'Location selected. Pick another point to move it.' : 'Zoom into your locality and tap the location.'}</span>
-        {value.city.trim() && <button type="button" disabled={Boolean(busy)} onClick={() => void centerOnCity()}>Find city on map</button>}
-      </div>
-    </div>}
-    {busy && <p role="status">{busy}</p>}
-    <Status error={error}/>
-    <details open={Boolean(value.latitude || value.longitude) || undefined}>
-      <summary>Enter coordinates or landmark</summary>
-      <div className="stack">
-        <label>Latitude<input type="number" min={-90} max={90} step="any" value={value.latitude} onChange={e => set({...value, latitude: e.target.value})}/></label>
-        <label>Longitude<input type="number" min={-180} max={180} step="any" value={value.longitude} onChange={e => set({...value, longitude: e.target.value})}/></label>
-      </div>
-    </details>
-    <label>Landmark (optional, private)<input maxLength={150} disabled={Boolean(busy)} value={value.landmark ?? ''} onChange={e => set({...value, landmark: e.target.value})}/></label>
+    <PlaceSearch label={label} selected={selected} initialQuery={value.address} onSelect={place => set({
+      ...place, state: place.state || '', address: place.address || place.area,
+      latitude: String(place.latitude), longitude: String(place.longitude),
+    })}/>
+    <small>{publicAddress ? 'The meeting location appears on the activity listing.'
+      : 'The area and city are public. The address is shared with authorised participants.'}</small>
   </>;
 }
 

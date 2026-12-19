@@ -1,3 +1,4 @@
+import PlaceSearch from './PlaceSearch';
 import {useState,useEffect,type FormEvent} from 'react';
 import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
 import {Heart,MapPin,Send,Trophy,Users,PawPrint,Package,Soup,Download,Share2,MessageCircle} from 'lucide-react';
@@ -5,7 +6,7 @@ import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput,useApp} from './sh
 
 import {api,formatTime,message,signOut,uploadMedia,type Allocation,type AssistantReply,type ImpactData,type Need,type Profile as ProfileData} from './api';
 import {Status,useAction,useAssistantPageContext,useLive,useProfile,useRemote} from './live';
-import {LiveNeedCard,requestTitle,StateCityFields} from './live-ui';
+import {LiveNeedCard,requestTitle} from './live-ui';
 import {stateForCity} from './india-locations';
 import VoiceInput from './VoiceInput';
 import {certificatePdf,createCertificate} from './certificate';
@@ -356,7 +357,8 @@ function ProfileEditor({profile}:{profile:ProfileData}){
     if(await action.run('/profile','PATCH',{name,state,city,phone}))setEditing(false);
   }}>
     <label>Name<input value={name} onChange={e=>setName(e.target.value)} required maxLength={100}/></label>
-    <StateCityFields state={state} city={city} set={(state,city)=>{setState(state);setCity(city)}}/>
+    <PlaceSearch label="Profile location" selected={[city,state].filter(Boolean).join(', ')}
+      onSelect={place=>{setState(place.state||'');setCity(place.city)}}/>
     <label>Contact number (optional)<input type="tel" value={phone} onChange={e=>setPhone(e.target.value)} maxLength={100}/></label>
     <Status error={action.error}/><button className="btn" disabled={action.pending}>Save profile</button>
   </form>;

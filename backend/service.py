@@ -251,14 +251,14 @@ class Community:
         return {'url': media.photo_url(request['photoKey'])}
 
     def nearby_requests(self, query):
+        if 'latitude' in query or 'longitude' in query:
+            return self.requests(query)
         city = query.get('city', '').strip()
         if not city and self.user.get('sub'):
             profile = self.store.get('profile#' + self.user['sub']) or {}
             city = profile.get('city', '').strip()
         if city:
             return self.requests({**query, 'city': city})
-        if 'latitude' in query or 'longitude' in query:
-            return self.requests(query)
         return []
 
     def requests(self, query):
