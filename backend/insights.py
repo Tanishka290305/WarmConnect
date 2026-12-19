@@ -86,7 +86,7 @@ def impact(database, query):
         identifier = delivery['requestId']
         last_delivery[identifier] = max(last_delivery.get(identifier, ''), delivery['createdAt'])
     fulfilled = {identifier: instant for identifier, instant in last_delivery.items()
-                 if lines[identifier] and all(item['delivered'] == item['total'] for item in lines[identifier])}
+                 if lines[identifier] and all(item['total'] and item['delivered'] == item['total'] for item in lines[identifier])}
     completed = [requests[identifier] for identifier, instant in fulfilled.items() if in_period(instant)]
     delivered = [row for row in deliveries if in_period(row['createdAt'])]
     animal_cases = [row for row in completed if row['beneficiary'] == 'Animal']

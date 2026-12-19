@@ -42,7 +42,7 @@ export function Opportunities(){
       <small className="category">{row.category}</small>
       <Row to={'/opportunities/'+row.id} title={row.title} detail={row.organisationName+' · '+row.location.area}/>
       <p className="meta"><Clock size={16}/>{formatTime(row.startsAt)}</p>
-      <p>{row.interested?'Interest recorded':row.volunteersRequired+' volunteers needed'}</p>
+      <p>{row.interested?'Interest recorded':row.volunteersRequired?row.volunteersRequired+' volunteers needed':'Volunteers welcome'}</p>
     </article>)}</div>
     {result.data?.length===0&&<p className="notice">No volunteer opportunities match these filters.</p>}
   </>;
@@ -60,7 +60,7 @@ export function OpportunityDetails(){
       <section className="panel stack"><h2>Activity details</h2><p>{row.description}</p>
         <div className="fact"><MapPin size={16}/>{[formatLocation(row.location,true),row.location.landmark].filter(Boolean).join(' · ')}</div>
         <div className="fact"><Clock size={16}/>{formatTime(row.startsAt)} – {formatTime(row.endsAt)}</div>
-        <div className="fact"><Users size={16}/>{row.volunteersRequired} volunteers needed · {row.interestedCount} interested</div>
+        <div className="fact"><Users size={16}/>{row.volunteersRequired?row.volunteersRequired+' volunteers needed':'Volunteers welcome'} · {row.interestedCount} interested</div>
         {row.requirements&&<div className="fact"><b>Participation requirements</b>{row.requirements}</div>}
         <div className="fact"><b>Organisation contact</b>{row.contact}</div>
         <Status error={action.error}/>
@@ -81,7 +81,7 @@ export function CreateOpportunity(){
   const [location,setLocation]=useState(blankLocation);
   const [start,setStart]=useState('');
   const [end,setEnd]=useState('');
-  const [count,setCount]=useState('1');
+  const [count,setCount]=useState('');
   const [requirements,setRequirements]=useState('');
   const [contact,setContact]=useState('');
   const [error,setError]=useState('');
@@ -93,7 +93,7 @@ export function CreateOpportunity(){
       if(startsAt>=endsAt)throw new Error('The activity must end after it starts.');
       const saved=await action.run<Opportunity>('/opportunities','POST',{
         title,description,category,location:validLocation(location),startsAt,endsAt,
-        volunteersRequired:Number(count),requirements,contact,
+        volunteersRequired:count?Number(count):null,requirements,contact,
       });
       if(saved)go('/opportunities/'+saved.id);
     }catch(failure){setError(message(failure))}
@@ -110,7 +110,7 @@ export function CreateOpportunity(){
         <LocationFields value={location} set={setLocation} publicAddress/>
         <label>Starts at<input required type="datetime-local" value={start} onChange={e=>setStart(e.target.value)}/></label>
         <label>Ends at<input required type="datetime-local" value={end} onChange={e=>setEnd(e.target.value)}/></label>
-        <label>Volunteers needed<input required type="number" min={1} max={10000} value={count} onChange={e=>setCount(e.target.value)}/></label>
+        <label>Volunteers needed (optional)<input type="text" inputMode="numeric" pattern="[1-9][0-9]{0,4}" value={count} onChange={e=>setCount(e.target.value)}/></label>
         <label>Participation requirements (optional)<input maxLength={400} value={requirements} onChange={e=>setRequirements(e.target.value)}/></label>
         <label>Public organisation contact<input required maxLength={250} value={contact} onChange={e=>setContact(e.target.value)}/></label>
         <Status error={error||action.error}/>

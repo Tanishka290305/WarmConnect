@@ -24,7 +24,7 @@ beneficiary is an empty string or one allowed beneficiary, locationHint is the r
 area with no phone, name or full address, and items is an array of objects with category, name,
 quantity (whole number from 1 to 10000 or null if unknown) and specifications (string).
 Use plain English category and item labels so public requests can match donations.
-Keep each distinct resource in its own item. Do not guess missing names, counts or location.
+Map each explicit count, including number words, to its own resource. People counts, addresses, dates and contact numbers are not supply quantities. Keep each distinct resource in its own item. Do not guess missing names, counts or location.
 If a mandatory detail is missing, include a question and leave the field blank or null.
 Do not include personal identifiers or exact addresses in the summary or answers.
 For medical concerns recommend relevant professional assistance in the summary.

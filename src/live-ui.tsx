@@ -36,7 +36,7 @@ export function LiveNeedCard({need,showStatus=false}: {need: Need;showStatus?:bo
     {need.urgent && <span className="urgent">● Urgent</span>}<SaveRequest className="save" id={need.id}/>
   </div><div className="need-copy"><small className="category">{[...new Set(need.items.map(item => item.category))].join(', ')}</small>
     <h3><Link to={path}>{title}</Link></h3><p className="meta"><MapPin size={15}/>{need.location.area}{need.distance != null && ' · ' + need.distance + ' km'}</p>
-    <Progress done={delivered} total={total}/><div className="card-foot"><small>{delivered} of {total} delivered · {pledged} pledged · {outstanding} available</small><Link to={path}>View request ↗</Link>{showStatus&&<Link to={path+'?view=status'}>View status</Link>}</div>{need.mine&&<Link className="inline edit-request-link" to={path+'?edit=true'}>Edit request</Link>}</div>
+    <Progress done={delivered} total={total}/><div className="card-foot"><small>{total?delivered+' of '+total+' delivered · '+pledged+' pledged · '+outstanding+' available':'Quantity unspecified'}</small><Link to={path}>View request ↗</Link>{showStatus&&<Link to={path+'?view=status'}>View status</Link>}</div>{need.mine&&<Link className="inline edit-request-link" to={path+'?edit=true'}>Edit request</Link>}</div>
   </article>;
 }
 

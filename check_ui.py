@@ -52,9 +52,6 @@ def mock_places(page):
 
 def pick_location(page, name='Location'):
     mock_places(page)
-    address = page.locator('details').filter(has=page.locator('summary', has_text='Address (required)'))
-    if name == 'Location' and address.count() and address.get_attribute('open') is None:
-        address.locator('summary').click()
     search = page.get_by_role('textbox', name=name, exact=True)
     if not search.is_visible():
         page.get_by_role('button', name='Change', exact=True).click()
@@ -103,8 +100,8 @@ def verify_place_failure(browser):
     page.route('**/api/places/search?*', lambda route: route.fulfill(
         status=503, json={'message': 'Place search is temporarily unavailable.'}))
     visit(page, '/request')
-    page.get_by_text('Address (required)', exact=True).click()
     search = page.get_by_role('textbox', name='Location', exact=True)
+    expect(search).to_be_visible()
     search.fill('Sita')
     expect(page.get_by_role('alert').filter(has_text='Place search is temporarily unavailable.')).to_be_visible()
     page.unroute('**/api/places/search?*')
@@ -142,11 +139,11 @@ def verify_delivery(browser):
     reporter.get_by_text('Optional details', exact=True).click()
     reporter.get_by_label('Required by').fill(due)
     reporter.get_by_label('Contact phone number (required)').fill('+919876543210')
-    reporter.get_by_role('spinbutton', name='Quantity', exact=True).fill('2')
+    reporter.get_by_role('textbox', name='Quantity', exact=True).fill('2')
     reporter.get_by_role('button', name='Review request').click()
     expect(reporter.locator('main')).to_contain_text(PLACE_LABEL)
     reporter.get_by_role('link', name='Edit', exact=True).click()
-    reporter.get_by_text('Address (required)', exact=True).click()
+    expect(reporter.get_by_role('button', name='Change', exact=True)).to_be_visible()
     expect(reporter.locator('main')).to_contain_text(PLACE_LABEL)
     reporter.get_by_role('button', name='Review request').click()
     reporter.get_by_role('button', name='Post request').click()

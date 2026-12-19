@@ -80,7 +80,7 @@ export type Opportunity = {
   location: Location;
   startsAt: string;
   endsAt: string;
-  volunteersRequired: number;
+  volunteersRequired: number | null;
   interestedCount: number;
   requirements: string;
   contact: string;

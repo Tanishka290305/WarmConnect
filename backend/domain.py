@@ -104,6 +104,8 @@ def distance(first, second):
 
 
 def request_status(line):
+    if not line['total']:
+        return 'quantity_needed'
     if line['delivered'] == line['total']:
         return 'fulfilled'
     if line['received'] or line['delivered']:

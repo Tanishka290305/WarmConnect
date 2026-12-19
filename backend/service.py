@@ -195,7 +195,7 @@ class Community:
                 request['photoPublic'] = data.get('photoPublic') is True
             items = []
             for line in lines:
-                total = integer(line, 'quantity')
+                total = integer(line, 'quantity') if line.get('quantity') is not None else 0
                 items.append(record('item', requestId=request['id'], category=category(line),
                                     name=text(line, 'name'), specifications=text(line, 'specifications', 300, False),
                                     total=total, outstanding=total, reserved=0, received=0, delivered=0))
@@ -362,7 +362,7 @@ class Community:
                 media.verify_upload(photo, donor, 'photos', media.IMAGE_FORMATS, media.PHOTO_MAX)
             offers = []
             for item in inputs:
-                total = integer(item, 'quantity')
+                total = integer(item, 'quantity') if item.get('quantity') is not None else 0
                 condition = text(item, 'condition', 40, False) or None
                 if condition and condition not in {'New', 'Gently used'}:
                     raise Problem(400, 'Select a supported item condition.')

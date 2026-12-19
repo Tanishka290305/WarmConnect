@@ -233,7 +233,7 @@ function Selection({
           <p className="notice">
             {item.outstanding
               ? 'No eligible donations on this page.'
-              : 'All requested items have been assigned.'}
+              : item.total?'All requested items have been assigned.':'Specify the requested quantity before reserving donations.'}
           </p>
         )}
         {offers.map((o) => (
@@ -256,21 +256,10 @@ function Selection({
               <small>{o.reason}</small>
             </button>
             <div className="sm-step">
-              <button
-                disabled={!amount[o.id]}
-                aria-label="Decrease quantity"
-                onClick={() => adjust(o, amount[o.id] - 1)}
-              >
-                −
-              </button>
-              {amount[o.id]}
-              <button
-                aria-label="Increase quantity"
-                disabled={amount[o.id] >= o.available || total === item.outstanding}
-                onClick={() => adjust(o, amount[o.id] + 1)}
-              >
-                +
-              </button>
+              <input className="quantity-box" type="text" inputMode="numeric" aria-label={'Quantity for '+o.name}
+                placeholder="0" value={amount[o.id]||''} onChange={e=>{
+                  if(/^\d{0,5}$/.test(e.target.value))adjust(o,Number(e.target.value));
+                }}/>
             </div>
           </div>
         ))}

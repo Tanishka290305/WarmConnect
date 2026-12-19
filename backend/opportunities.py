@@ -55,7 +55,7 @@ def create(service, data, token):
         row = record('opportunity', organisationId=organisation['id'], organisationName=organisation['name'],
                      title=text(data, 'title'), description=text(data, 'description', 2000), category=category,
                      location=location(data), startsAt=starts, endsAt=ends, status='open',
-                     volunteersRequired=integer(data, 'volunteersRequired'), interestedCount=0,
+                     volunteersRequired=integer(data, 'volunteersRequired') if data.get('volunteersRequired') is not None else None, interestedCount=0,
                      contact=text(data, 'contact', 250), requirements=text(data, 'requirements', 400, False))
         return [(row, None)], {'id': row['id']}
 

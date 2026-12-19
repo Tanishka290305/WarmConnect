@@ -1,6 +1,6 @@
 import {createContext,useContext,useRef,useState,type ReactNode} from 'react';
 import {Link} from 'react-router-dom';
-import {ArrowUpRight,ArrowLeft,Heart,Plus,Minus,Camera} from 'lucide-react';
+import {ArrowUpRight,ArrowLeft,Heart,Camera} from 'lucide-react';
 import {useProfile} from './live';
 
 export const Store=createContext<{notify:(msg:string)=>void}>({notify:()=>{}});
@@ -9,9 +9,18 @@ export function Art({name,alt='',className=''}:{name:string,alt?:string,classNam
 export function Brand({to='/'}:{to?:string}){return <Link className="brand" to={to}><span><Heart size={22} fill="currentColor"/></span>WarmConnect</Link>}
 export function CTA({to,children,secondary=false}:{to:string,children:ReactNode,secondary?:boolean}){return <Link className={'btn '+(secondary?'secondary':'')} to={to}>{children}<ArrowUpRight size={17}/></Link>}
 export function Heading({title,sub,back}:{title:string,sub?:string,back?:string|false}){const {data:profile}=useProfile();const destination=back??(profile?.organisationId?'/ngo':'/home');return <div className="page-heading">{destination&&<Link className="back" to={destination}><ArrowLeft size={16}/> Back</Link>}<h1>{title}</h1>{sub&&<p>{sub}</p>}</div>}
-export function Count({value,max=100,min=1,onChange}:{value:number,max?:number,min?:number,onChange:(n:number)=>void}){return <div className="counter"><button aria-label="Decrease quantity" disabled={value<=min} onClick={()=>onChange(value-1)}><Minus size={16}/></button><output>{value}</output><button aria-label="Increase quantity" disabled={value>=max} onClick={()=>onChange(value+1)}><Plus size={16}/></button></div>}
+export function Count({value,max=100,min=1,onChange}:{value:number,max?:number,min?:number,onChange:(n:number)=>void}){
+  const [draft,setDraft]=useState<string|null>(null);
+  return <input className="quantity-box" type="text" inputMode="numeric" aria-label="Quantity"
+    placeholder={String(value)} value={draft??String(value)} onChange={event=>{
+      const raw=event.target.value;
+      if(!/^\d{0,5}$/.test(raw)||Number(raw)>max)return;
+      setDraft(raw);
+      if(raw&&Number(raw)>=min)onChange(Number(raw));
+    }} onBlur={()=>setDraft(null)}/>;
+}
 export function Choices({items,value,set}:{items:string[],value:string,set:(v:string)=>void}){return <div className="choices">{items.map(x=><button key={x} aria-pressed={x===value} className={x===value?'chosen':''} onClick={()=>set(x)}>{x}</button>)}</div>}
-export function Progress({done,total}:{done:number,total:number}){return <div className="progress"><i style={{width:Math.min(100,100*done/total)+'%'}}/></div>}
+export function Progress({done,total}:{done:number,total:number}){return <div className="progress"><i style={{width:(total?Math.min(100,100*done/total):0)+'%'}}/></div>}
 export function Row({to,title,detail}:{to:string,title:string,detail?:string}){return <Link className="row" to={to}><span><strong>{title}</strong>{detail&&<small>{detail}</small>}</span><ArrowUpRight size={18}/></Link>}
 const photoMaxBytes=800000;
 

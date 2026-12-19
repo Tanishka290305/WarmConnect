@@ -88,3 +88,4 @@ header{background:#fffefa;border-bottom:1px solid var(--line)}.bar,.wrap,footer{
 .assignment-tracker .complete span{background:#dfefd9;color:#285627}
 .assignment-tracker [aria-current=step] span{background:#ffda48;color:#322500}
 @media(max-width:600px){.assignment-tracker ol{flex-direction:column}}
+.quantity-box{width:6rem;max-width:100%;padding:.45rem .65rem;border:1px solid #cbbfa9;border-radius:.5rem;background:white;font:inherit}
