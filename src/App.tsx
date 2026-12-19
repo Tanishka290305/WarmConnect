@@ -48,7 +48,6 @@ function Dashboard({intro=false}:{intro?:boolean}){
   return <div className="home-screen">
     <section className="hero" aria-labelledby="home-title">
       <div className="hero-copy">
-        <span className="kicker"><i/> COMMUNITY WINTER DRIVE <span>/</span> INDIA</span>
         <h1 id="home-title">Share warmth<span className="dot">.</span><br/><em>Spread kindness.</em></h1>
         <p>Find help or lend a hand to people and animals in your neighbourhood this winter.</p>
         {intro&&<div className="hero-links"><Link className="btn" to="/signin">Get started <ArrowRight size={18}/></Link></div>}
