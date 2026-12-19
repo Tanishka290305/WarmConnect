@@ -1,0 +1,35 @@
+.ngo-request-detail{width:min(100%,620px);margin-inline:auto}
+.ngo-request-bar,.ngo-request-buttons,.ngo-request-hero,.ngo-request-hero small,.ngo-stepper{display:flex;align-items:center;gap:10px}
+.ngo-request-bar{justify-content:space-between}.ngo-request-bar .save{background:white;border:1px solid var(--line)}
+.ngo-request-hero{gap:16px}.ngo-request-hero img{width:84px;height:84px;object-fit:cover;border-radius:15px}
+.ngo-request-hero h1{font:700 clamp(24px,4vw,34px)/1.14 var(--serif);letter-spacing:-1px;margin:5px 0}
+.ngo-request-hero small{gap:5px;color:var(--muted)}.ngo-request-counts,.ngo-selected{border:1px solid var(--line);border-radius:16px;background:white;overflow:hidden}
+.ngo-request-counts{display:flex;padding:16px 8px}.ngo-request-counts div{flex:1;text-align:center}.ngo-request-counts div+div{border-left:1px solid var(--line)}
+.ngo-request-counts b{font-size:22px}.ngo-request-detail small,.ngo-offer-sheet small{display:block;color:var(--muted)}
+.ngo-selected h2{background:#fff5c6;padding:13px 16px;font-size:22px}.ngo-selected>.stack{padding:16px}
+.ngo-request-buttons>*{flex:1}.ngo-stepper{border:1px solid var(--line);border-radius:9px;overflow:hidden;background:white}
+.ngo-stepper button{width:40px;height:42px;background:#fbfaf6;border:0;font-size:18px}
+.ngo-reserve{text-align:center}.ngo-reserve .btn{margin-top:8px;width:100%}
+.ngo-offer-sheet{box-sizing:border-box;color:var(--ink);width:min(100%,480px);max-width:100%;max-height:88dvh;margin:auto;padding:0;border:1px solid var(--line);border-radius:18px;background:white;overscroll-behavior:contain}
+.ngo-offer-sheet::backdrop{background:#24251f66}.ngo-offer-sheet>.stack{padding:20px}
+.ngo-offer-sheet .ngo-request-bar h2{font-size:25px}.ngo-offer-option{text-align:left;padding:14px;border:1px solid var(--line);border-radius:13px;background:white;display:grid;gap:4px;color:var(--ink)}
+.ngo-offer-option[aria-pressed=true]{background:#fff8d7;border-color:#937808}.ngo-offer-option strong{font-size:13px}.ngo-offer-sheet summary{cursor:pointer}
+@media(max-width:760px){.ngo-offer-sheet{margin:auto auto 0;border-radius:20px 20px 0 0;padding-bottom:env(safe-area-inset-bottom)}}
+
+.ngo-offer-option{grid-template-columns:1fr auto;align-items:center;gap:12px}.ngo-offer-option>span:first-child{display:grid;gap:4px}
+.ngo-tick{width:22px;height:22px;box-sizing:border-box;border-radius:50%;border:1.5px solid #b9b8ad;display:grid;place-items:center;background:white}
+.ngo-offer-option[aria-pressed=true] .ngo-tick{background:var(--ink);border-color:var(--ink);color:white}
+.ngo-donation{display:flex;align-items:center;gap:12px}.ngo-donation img{width:52px;height:52px;flex:none;object-fit:cover;border-radius:12px}
+.ngo-donation strong{display:block}.ngo-reserve-count{border-top:1px solid var(--line);padding-top:14px}.ngo-reserve small b{color:var(--ink)}
+.ngo-status{border:1px solid var(--line);border-radius:16px;background:white;padding:16px}.ngo-status h2{font-size:20px;margin:0 0 14px}
+.ngo-timeline{list-style:none;margin:0;padding:0}.ngo-timeline li{position:relative;display:grid;grid-template-columns:28px 1fr;gap:12px;padding-bottom:16px}
+.ngo-timeline li:not(:last-child)::before{content:"";position:absolute;left:13px;top:30px;bottom:2px;width:2px;background:var(--line)}
+.ngo-timeline li.done:not(:last-child)::before{background:var(--ink)}
+.ngo-timeline li>span{position:relative;width:28px;height:28px;box-sizing:border-box;border-radius:50%;display:grid;place-items:center;border:1.5px solid #b9b8ad;background:white;color:var(--muted);font-size:13px;font-weight:700}
+.ngo-timeline li.done>span{background:var(--ink);border-color:var(--ink);color:white}
+.ngo-timeline li[aria-current=step]>span{background:var(--sun);border-color:var(--ink);color:var(--ink)}
+.ngo-timeline b{display:block;padding-top:4px}.ngo-timeline li:not(.done):not([aria-current]) b{color:var(--muted);font-weight:600}
+.ngo-manage{border-top:1px solid var(--line);padding-top:12px}.ngo-manage>summary{cursor:pointer;font-weight:700}
+.ngo-request-detail .ngo-manage>summary small{display:inline;margin-left:8px;font-weight:400}.ngo-manage>.stack{padding-top:12px}
+.ngo-request-footer .btn{display:flex;width:100%;box-sizing:border-box}
+.ngo-request-detail .ngo-request-hero small{display:flex;align-items:center;gap:5px}.ngo-request-hero small svg{flex:none}

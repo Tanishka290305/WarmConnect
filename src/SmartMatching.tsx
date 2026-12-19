@@ -1,10 +1,12 @@
-import {useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
-import {MapPin, PackageCheck, SlidersHorizontal} from 'lucide-react';
+import {useEffect, useRef, useState} from 'react';
+import {Check} from 'lucide-react';
+import {OfferSheet} from './OfferSheet';
+import {Art} from './shared';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import {Progress} from './shared';
-import {useRemote, useAction, ErrorText, Status} from './live';
-import {formatTime, type Item, type Need, type Location} from './api';
+import './ngo-request.css';
+import {useLive, useAction, Status} from './live';
+import {api, message, type Item, type Need, type Location} from './api';
 import './smart-matching.css';
 
 type Donor = {
@@ -27,10 +29,10 @@ type Choice = {offer: Donor; quantity: number};
 type Mode = 'ai' | 'manual';
 
 const readiness: Record<string, string> = {
-  listed: 'Pickup to arrange',
-  accepted: 'Accepted for collection',
-  scheduled: 'Collection scheduled',
-  collected: 'Collected stock',
+  listed: 'Pickup needed',
+  accepted: 'Pickup accepted',
+  scheduled: 'Pickup scheduled',
+  collected: 'Already collected',
 };
 const EMPTY_OFFERS: Donor[] = [];
 const LOCAL_DISTANCE_KM = 25;
@@ -42,298 +44,153 @@ function placeLabel(location: Location) {
   return parts.filter((part, index) => parts.findIndex(value => value.trim().toLowerCase() === part.trim().toLowerCase()) === index).join(', ');
 }
 
-function automaticPlan(offers: Donor[], needed: number) {
-  const plan: Choice[] = [];
+type Search = {radius:string; mode:Mode; q:string; availability:string};
+const initialSearch: Search = {radius:'auto', mode:'ai', q:'', availability:''};
+
+function useOffers(item:Item, search:Search) {
+  const {version} = useLive();
+  const query = new URLSearchParams({...search});
+  const path = '/smart-matching/' + encodeURIComponent(item.id) + '?' + query;
+  const key = [path, version, item.outstanding].join('|');
+  const [result, setResult] = useState<{key:string; offers:Donor[]; complete:boolean; error?:string}>();
+  useEffect(() => {
+    if (!item.outstanding || item.quantityUnspecified) return;
+    const controller = new AbortController();
+    async function load() {
+      const found = new Map<string, Donor>();
+      try {
+        for (let page=1; ; page++) {
+          const data = await api<MatchResult>(path+'&page='+page, {signal:controller.signal});
+          if (controller.signal.aborted) return;
+          for (const offer of data.offers) if (offer.available > 0) found.set(offer.id, offer);
+          setResult({key, offers:Array.from(found.values()), complete:!data.more});
+          if (!data.more) return;
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) setResult({key, offers:Array.from(found.values()), complete:false, error:message(error)});
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [key,path,item.outstanding,item.quantityUnspecified]);
+  return result?.key === key ? result : undefined;
+}
+
+function combinedPlan(offers:Donor[], needed:number):Choice[] {
+  if (!needed || offers.some(offer => offer.available >= needed)) return [];
   let remaining = needed;
-  for (const offer of offers) {
-    if (!remaining) break;
-    if (offer.distance === null || offer.distance > LOCAL_DISTANCE_KM) continue;
-    const quantity = Math.min(remaining, offer.available);
-    if (quantity > 0) plan.push({offer, quantity});
+  const choices:Choice[] = [];
+  // Prefer fewer collections, then offers already ranked higher by the matching API.
+  const sorted = [...offers].sort((a,b) => b.available-a.available || (b.score??0)-(a.score??0));
+  for (const offer of sorted.slice(0, MAX_OFFERS)) {
+    const quantity = Math.min(offer.available, remaining);
+    choices.push({offer, quantity});
     remaining -= quantity;
+    if (!remaining) return choices;
   }
-  return plan;
+  return [];
 }
-
-export default function SmartMatching({need}: {need: Need}) {
-  const lines = need.items;
-  const [id, setId] = useState(lines.find(item => item.outstanding)?.id || lines[0]?.id);
-  const item = lines.find(line => line.id === id) ?? lines[0];
-  if (!item) return null;
-  return <>
-    {lines.length > 1 && <label>
-      Requested item
-      <select value={item.id} onChange={event => setId(event.target.value)}>
-        {lines.map(line => <option key={line.id} value={line.id}>{line.name} · {line.quantityUnspecified ? 'quantity not specified' : line.outstanding + ' needed'}</option>)}
-      </select>
-    </label>}
-    <Matcher key={item.id} need={need} item={item}/>
-  </>;
+const groupId = (plan:Choice[]) => JSON.stringify(plan.map(({offer,quantity})=>[offer.id,quantity]));
+const donor = (offer:Donor) => offer.donorName || 'Community donor';
+const items = (count:number) => count+(count===1?' item':' items');
+const away = (offer:Donor) => offer.distance === null ? '' : kilometres.format(offer.distance)+' km away';
+// Collected stock is already with the NGO, so its distance is not a trip anyone has to make.
+const ready = (offer:Donor) => [readiness[offer.status??''] || 'Pickup needed', offer.status !== 'collected' && away(offer)].filter(Boolean).join(' · ');
+function pickups(plan:Choice[]) {
+  const count = plan.filter(({offer}) => offer.status !== 'collected').length;
+  return count ? count+(count===1?' pickup':' pickups') : 'No pickup needed';
 }
+const Tick = ({on}:{on:boolean}) => <span className="ngo-tick" aria-hidden="true">{on && <Check size={15} strokeWidth={3}/>}</span>;
 
-function Matcher({need, item}: {need: Need; item: Item}) {
-  const [mode, setMode] = useState<Mode>('ai');
-  const [radius, setRadius] = useState('auto');
-  const [searchText, setSearchText] = useState('');
-  const [availability, setAvailability] = useState('');
-  const [page, setPage] = useState(1);
-  const [draft, setDraft] = useState<Choice[]>();
-  const [success, setSuccess] = useState('');
-  const [mapOpen, setMapOpen] = useState(false);
-  const [active, setActive] = useState('');
-  const [mapOffer, setMapOffer] = useState<Donor>();
-  const mapSection = useRef<HTMLDivElement>(null);
-  const planHeading = useRef<HTMLHeadingElement>(null);
+export default function SmartMatching({need,item,viewDetails,onReserved}:{
+  need:Need; item:Item; viewDetails:()=>void; onReserved:()=>void;
+}) {
+  const [opened,setOpened] = useState(false);
+  const [savedSearch,setSavedSearch] = useState(initialSearch);
+  const [search,setSearch] = useState(initialSearch);
+  const [selected,setSelected] = useState<string>();
+  const [draft,setDraft] = useState<string>();
+  const [quantity,setQuantity] = useState<number>();
+  const [map,setMap] = useState(false);
+  const [active,setActive] = useState('');
   const action = useAction();
-
-  const path = '/smart-matching/' + item.id;
-  const query = new URLSearchParams({mode, radius, q: searchText, availability, page: String(page)});
-  const result = useRemote<MatchResult>(item.outstanding ? path + '?' + query : null);
-  const offers = result.data?.offers ?? EMPTY_OFFERS;
-  const recommended = mode === 'ai' ? automaticPlan(offers, item.outstanding) : [];
-  let capacity = item.outstanding;
-  const plan = (draft ?? recommended).flatMap(choice => {
-    const offer = offers.find(row => row.id === choice.offer.id) ?? choice.offer;
-    const quantity = Math.min(choice.quantity, offer.available, capacity);
-    capacity -= quantity;
-    return quantity > 0 ? [{offer, quantity}] : [];
-  });
-  const total = item.outstanding - capacity;
-  const alternatives = offers.filter(offer => !plan.some(choice => choice.offer.id === offer.id));
-  const mapOffers = useMemo(() =>
-    mapOffer && !offers.some(offer => offer.id === mapOffer.id) ? [...offers, mapOffer] : offers,
-  [offers, mapOffer]);
-
-  function keepPlan() {
-    if (draft === undefined && plan.length) setDraft(plan);
+  const settings = opened ? search : savedSearch;
+  const result = useOffers(item,settings);
+  const offers = result?.offers ?? EMPTY_OFFERS;
+  const group = result?.complete && settings.mode === 'ai' ? combinedPlan(offers,item.outstanding) : [];
+  const groupKey = group.length ? groupId(group) : '';
+  const defaultId = offers.find(offer => offer.distance !== null && offer.distance <= LOCAL_DISTANCE_KM)?.id;
+  const choice = opened ? draft : selected ?? defaultId;
+  const grouped = Boolean(groupKey && choice === groupKey);
+  const single = offers.find(offer => offer.id === choice);
+  const max = single ? Math.min(single.available,item.outstanding) : 0;
+  const amount = grouped ? item.outstanding : Math.min(quantity ?? max,max);
+  const valid = Boolean(single || grouped);
+  function openOffers() {
+    setSearch(savedSearch);
+    setDraft(selected ?? defaultId);
+    setOpened(true);
+    setMap(false);
   }
-
-  function changeMode(next: Mode) {
-    if (next === mode) return;
+  function changeSearch(update:Partial<Search>) {
+    setSearch({...search,...update});
     setDraft(undefined);
-    setMode(next);
-    setPage(1);
-    action.setError('');
   }
-
-  function changeRadius(next: string) {
-    keepPlan();
-    setRadius(next);
-    setPage(1);
-  }
-
-  function editQuantity(offer: Donor, value: number) {
-    const previous = plan.find(choice => choice.offer.id === offer.id)?.quantity ?? 0;
-    const quantity = Math.max(0, Math.min(value, offer.available, capacity + previous));
-    setDraft(plan.flatMap(choice => choice.offer.id !== offer.id ? [choice] : quantity ? [{offer, quantity}] : []));
-  }
-
-  function useOffer(offer: Donor, quantity: number) {
-    let replace = Math.max(0, quantity - capacity);
-    const updated = [...plan];
-    // Keep earlier choices when the new offer only replaces part of the plan.
-    for (let index = updated.length - 1; index >= 0 && replace > 0; index--) {
-      const choice = updated[index];
-      const removed = Math.min(replace, choice.quantity);
-      updated[index] = {...choice, quantity: choice.quantity - removed};
-      replace -= removed;
-    }
-    setDraft([...updated.filter(choice => choice.quantity > 0), {offer, quantity}]);
-    action.setError('');
-    if (!capacity) planHeading.current?.focus();
-  }
-
-  function showOnMap(offer: Donor) {
-    setMapOffer(offer);
-    setActive(offer.id);
-    setMapOpen(true);
-    mapSection.current?.scrollIntoView({block: 'nearest'});
-  }
-
   async function reserve() {
-    const response = await action.run(path, 'POST', {
-      mode,
-      offers: plan.map(({offer, quantity}) => ({id: offer.id, quantity})),
+    if (!amount || !valid) return;
+    const plan = grouped ? group : single ? [{offer:single,quantity:amount}] : [];
+    const response = await action.run('/smart-matching/'+item.id,'POST',{
+      mode:savedSearch.mode, offers:plan.map(({offer,quantity})=>({id:offer.id,quantity}))
     });
-    if (response) {
-      setDraft([]);
-      setSuccess(total + (total === 1 ? ' unit reserved for delivery.' : ' units reserved for delivery.'));
-    }
+    if (response) onReserved();
   }
-
-  const search = result.data?.search;
-  const radiusLabel = radius === 'all' ? 'Any distance' : 'Within ' + (radius === 'auto' ? LOCAL_DISTANCE_KM : radius) + ' km';
-  const emptyMessage = search?.screened && mode === 'ai'
-    ? 'AI found no suitable offers on this page.'
-    : search?.outsideRadius
-      ? 'No eligible offers within ' + search.radiusKm + ' km. ' + search.outsideRadius + ' farther away.'
-      : search?.missingLocation
-        ? 'Some eligible offers have no map location. Choose Any distance to review them.'
-        : 'No available donations meet the current filters and NGO collection rules.';
-  const widenTo = radius === 'auto' || !search?.outsideRadius ? 'all' : 'auto';
-
-  return <>
-    <div className="sm-summary">
-      <MapPin size={20} aria-hidden="true"/>
-      <div>
-        <h3>{item.outstanding && !item.quantityUnspecified ? item.outstanding + ' needed · ' + item.name : item.name}</h3>
-        <small>{placeLabel(need.location)}{need.requiredBy && ' · Needed by ' + formatTime(need.requiredBy)}</small>
+  const covers = 'Covers all '+item.outstanding+(item.outstanding===item.total?' requested':' remaining')+' items';
+  const left = item.outstanding-amount;
+  return <div className="stack">
+    <section className="ngo-selected"><h2>{grouped?'Selected donations':'Selected donation'}</h2>
+      <div className="stack">
+        {!opened && <Status loading={!result} error={result?.error}/>}
+        {!opened && single && <><div className="ngo-donation"><Art name="give"/><div>
+            <strong>{single.name} from {donor(single)}</strong><small>{single.available} available · {ready(single)}</small></div></div>
+          <div className="ngo-request-bar ngo-reserve-count"><b>Items to reserve</b><div className="ngo-stepper">
+            <button aria-label="Decrease quantity" disabled={amount<=1 || action.pending} onClick={()=>setQuantity(amount-1)}>−</button>
+            <b>{amount}</b><button aria-label="Increase quantity" disabled={amount>=max || action.pending} onClick={()=>setQuantity(amount+1)}>+</button>
+          </div></div></>}
+        {!opened && grouped && group.map(({offer,quantity})=><div className="ngo-donation" key={offer.id}><Art name="give"/><div>
+          <strong>{quantity} {offer.name.toLowerCase()} · {donor(offer)}</strong><small>{ready(offer)}</small></div></div>)}
+        {!opened && result && !valid && <p>{selected?'Choose an available offer to continue.':offers.length?'Choose an offer to review its location.':'No suitable donations found with these filters.'}</p>}
       </div>
-    </div>
-    {success && <p role="status" className="notice">{success}</p>}
-    {item.outstanding === 0 || item.quantityUnspecified ? <p className="notice">
-      {item.total && !item.quantityUnspecified ? 'All requested units are covered.' : 'Set the requested quantity before reserving donations.'}
-    </p> : <>
-      <div className="sm-controls">
-        <div className="sm-switch" role="group" aria-label="Matching method">
-          <button type="button" aria-pressed={mode === 'ai'} disabled={action.pending} onClick={() => changeMode('ai')}>AI recommendations</button>
-          <button type="button" aria-pressed={mode === 'manual'} disabled={action.pending} onClick={() => changeMode('manual')}>Manual matching</button>
-        </div>
-        <details className="sm-filter">
-          <summary><SlidersHorizontal size={16} aria-hidden="true"/> Filters <span>{radiusLabel}</span></summary>
-          <div className="sm-tools">
-            <label>Search by location or item
-              <input aria-label="Search donor locations or items" placeholder="Search offers" value={searchText} disabled={action.pending}
-                onChange={event => {keepPlan(); setSearchText(event.target.value); setPage(1);}}/>
-            </label>
-            <label>Maximum distance
-              <select value={radius} disabled={action.pending} onChange={event => changeRadius(event.target.value)}>
-                <option value="auto">Within 25 km</option>
-                <option value="1">Within 1 km</option>
-                <option value="5">Within 5 km</option>
-                <option value="10">Within 10 km</option>
-                <option value="all">Any distance</option>
-              </select>
-            </label>
-            <label>Availability
-              <select value={availability} disabled={action.pending}
-                onChange={event => {keepPlan(); setAvailability(event.target.value); setPage(1);}}>
-                <option value="">All available</option>
-                <option value="collected">Collected stock</option>
-              </select>
-            </label>
-          </div>
-        </details>
-      </div>
-      <div className="sm-decision">
-        <section className="sm-panel sm-plan" aria-label="Reservation plan">
-          <div className="sm-plan-head">
-            <h3 ref={planHeading} tabIndex={-1}><PackageCheck size={20} aria-hidden="true"/> Reservation plan</h3>
-            {plan.length > 0 && <button type="button" className="sm-link" onClick={() => setDraft([])} disabled={action.pending}>Clear selection</button>}
-          </div>
-          <div className="sm-totals" aria-live="polite">
-            <strong>{total} of {item.outstanding} units selected</strong>
-            <span>{capacity ? capacity + ' still needed' : 'Request covered'}</span>
-          </div>
-          <Progress done={total} total={item.outstanding}/>
-          {mode === 'ai' && draft === undefined && plan.length > 0 &&
-            <small className="sm-hint">AI selected these offers. Adjust the quantities or switch to another offer below.</small>}
-          {plan.length > 0 && alternatives.length > 0 &&
-            <a className="sm-link sm-compare" href="#smart-matching-offers">Compare {alternatives.length} other {alternatives.length === 1 ? 'offer' : 'offers'}</a>}
-          {mode === 'ai' && draft !== undefined && recommended.length > 0 &&
-            <button type="button" className="sm-link sm-reset" onClick={() => setDraft(undefined)} disabled={action.pending}>Use AI recommendation</button>}
-          {plan.map(({offer, quantity}) => (
-            <OfferCard key={offer.id} offer={offer} showOnMap={showOnMap} active={active === offer.id}>
-              <div className="sm-quantity-actions">
-                <Quantity offer={offer} quantity={quantity} maximum={Math.min(offer.available, capacity + quantity)}
-                  disabled={action.pending} onChange={value => editQuantity(offer, value)}/>
-                <button type="button" className="sm-link" disabled={action.pending} onClick={() => editQuantity(offer, 0)}>Remove</button>
-              </div>
-            </OfferCard>
-          ))}
-          {plan.length === 0 && <p className="sm-hint">Choose an offer below to start a reservation.</p>}
-          <Status error={action.error}/>
-          <ErrorText error={plan.length > MAX_OFFERS ? 'Choose up to ' + MAX_OFFERS + ' offers per reservation.' : undefined}/>
-          {plan.length > 0 && <div className="sm-reserve">
-            <small>Reserved units are held for this request. Arrange collection and delivery after reserving.</small>
-            <button type="button" className="btn" disabled={action.pending || plan.length > MAX_OFFERS} onClick={() => void reserve()}>
-              {action.pending ? 'Reserving…' : 'Reserve ' + total + (total === 1 ? ' unit' : ' units')}
-            </button>
-          </div>}
-        </section>
-        <section id="smart-matching-offers" className="sm-panel sm-alternatives" aria-label="Eligible offers">
-          <h3>{plan.length ? 'Other eligible offers' : 'Eligible offers'}</h3>
-          <Status loading={result.loading} error={result.error}/>
-          {mode === 'ai' && result.error &&
-            <button type="button" className="btn secondary" onClick={() => changeMode('manual')}>Review donations manually</button>}
-          {result.data && offers.length === 0 && <div className="sm-empty">
-            <p className="notice">{emptyMessage}</p>
-            {search?.screened && mode === 'ai'
-              ? <button type="button" className="btn secondary" onClick={() => changeMode('manual')}>Review donations manually</button>
-              : (Boolean(search?.outsideRadius || search?.missingLocation) && radius !== 'all') &&
-                <button type="button" className="btn secondary" onClick={() => changeRadius(widenTo)}>
-                  {widenTo === 'all' ? 'Show offers at any distance' : 'Expand search to 25 km'}
-                </button>}
-          </div>}
-          {result.data && offers.length > 0 && alternatives.length === 0 && <p className="sm-hint">All offers on this page are in the plan.</p>}
-          {alternatives.map(offer => {
-            const switching = capacity === 0;
-            const quantity = Math.min(offer.available, switching ? item.outstanding : capacity);
-            return <OfferCard key={offer.id} offer={offer} showOnMap={showOnMap} active={active === offer.id}>
-              <div className="sm-use-offer">
-                {switching && <small>Moves {quantity} {quantity === 1 ? 'unit' : 'units'} from the current selection.</small>}
-                <button type="button" className="btn secondary" disabled={action.pending || !quantity} onClick={() => useOffer(offer, quantity)}>
-                  {switching ? 'Switch ' : 'Add '}{quantity}{quantity === 1 ? ' unit' : ' units'}
-                </button>
-              </div>
-            </OfferCard>;
-          })}
-          {(page > 1 || result.data?.more) && <div className="sm-pagination">
-            <button type="button" className="btn secondary" disabled={action.pending || page === 1}
-              onClick={() => {keepPlan(); setPage(page - 1);}}>Previous</button>
-            <span>Page {page}</span>
-            <button type="button" className="btn secondary" disabled={action.pending || !result.data?.more}
-              onClick={() => {keepPlan(); setPage(page + 1);}}>Next offers</button>
-          </div>}
-        </section>
-      </div>
-      <div ref={mapSection} className="sm-map-section">
-        <button type="button" className="sm-link" aria-expanded={mapOpen} onClick={() => setMapOpen(!mapOpen)}>
-          <MapPin size={16} aria-hidden="true"/> {mapOpen ? 'Hide pickup map' : 'View pickup map'}
-        </button>
-        {mapOpen && <MatchMap need={need} offers={mapOffers} active={active} highlight={setActive}/>}
-      </div>
-    </>}
-  </>;
-}
-
-function OfferCard({offer, active, showOnMap, children}: {
-  offer: Donor; active: boolean; showOnMap: (offer: Donor) => void; children: ReactNode;
-}) {
-  return <article className={'sm-donor' + (active ? ' active' : '')}>
-    <div className="sm-offer-details">
-      <h4>{offer.name}</h4>
-      <small>{offer.donorName || 'Community donor'} · {offer.available} available</small>
-      <small>{placeLabel(offer.location)} · {offer.distance === null ? 'Distance unavailable' : kilometres.format(offer.distance) + ' km away'}</small>
-      {offer.status && readiness[offer.status] && <small className="sm-readiness">{readiness[offer.status]}</small>}
-      {offer.distance !== null && offer.distance > LOCAL_DISTANCE_KM && <small className="sm-distance-note">Distant pickup · Check travel feasibility</small>}
-      {offer.score !== null && <small className="sm-score">Match score {offer.score}/100</small>}
-      {offer.reason && <p>{offer.reason}</p>}
-      {offer.distance !== null &&
-        <button type="button" className="sm-link sm-map-link" onClick={() => showOnMap(offer)}>Show on map</button>}
-    </div>
-    {children}
-  </article>;
-}
-
-function Quantity({offer, quantity, maximum, disabled, onChange}: {
-  offer: Donor; quantity: number; maximum: number; disabled: boolean; onChange: (quantity: number) => void;
-}) {
-  const [value, setValue] = useState<string>();
-  return <label className="sm-quantity">Units to reserve
-    <input type="number" inputMode="numeric" min={1} max={maximum} step={1} disabled={disabled}
-      aria-label={'Units to reserve for ' + offer.name + ' (' + offer.available + ' available)'}
-      value={value ?? quantity}
-      onChange={event => setValue(event.target.value)}
-      onBlur={() => {
-        if (value && /^\d+$/.test(value)) onChange(Math.min(maximum, Number(value)));
-        setValue(undefined);
-      }}
-      onKeyDown={event => {
-        if (event.key === 'Enter') event.currentTarget.blur();
-        if (event.key === 'Escape') setValue(undefined);
-      }}/>
-  </label>;
+    </section>
+    <div className="ngo-request-buttons"><button className="btn secondary" onClick={viewDetails}>View details</button>
+      <button className="btn secondary" disabled={action.pending} onClick={openOffers}>{valid?'Change offer':'Choose an offer'}</button></div>
+    <Status error={action.error}/>
+    {!opened && valid && <div className="ngo-reserve"><small>{grouped || !left ? covers : <><b>{items(left)}</b> still needed after reserving</>}</small>
+      <button className="btn" disabled={action.pending || !amount} onClick={()=>void reserve()}>{action.pending?'Reserving…':'Reserve '+amount+(amount===1?' item':' items')}</button></div>}
+    {opened && <OfferSheet title="Choose an offer" close={()=>setOpened(false)}>
+      <label>Distance<select value={search.radius} onChange={e=>changeSearch({radius:e.target.value})}>
+        {['1','5','10','auto','all'].map(r=><option key={r} value={r}>{r==='all'?'Any distance':'Within '+(r==='auto'?25:r)+' km'}</option>)}</select></label>
+      <details><summary>More filters</summary><div className="stack">
+        <label>Matching<select value={search.mode} onChange={e=>changeSearch({mode:e.target.value as Mode})}><option value="ai">AI recommendations</option><option value="manual">Manual matching</option></select></label>
+        <label>Search item or area<input key={search.q} defaultValue={search.q} onBlur={e=>{if(e.target.value!==search.q)changeSearch({q:e.target.value});}}/></label>
+        <label>Availability<select value={search.availability} onChange={e=>changeSearch({availability:e.target.value})}><option value="">All available</option><option value="collected">Already collected</option></select></label>
+      </div></details>
+      <Status loading={!result || (!result.complete && !result.error)} error={result?.error}/>
+      {group.length>0 && <button className="ngo-offer-option" aria-pressed={grouped} onClick={()=>setDraft(groupKey)}><span>
+        <b>Suggested plan · {group.length===2?'Both donors':group.length+' donors'}</b>
+        <small>{group.map(({offer,quantity})=>quantity+' '+offer.name.toLowerCase()).join(' + ')} · {pickups(group)}</small>
+        <strong>{covers}</strong></span><Tick on={grouped}/></button>}
+      {offers.map(offer=><button className="ngo-offer-option" aria-pressed={draft===offer.id} key={offer.id} onClick={()=>setDraft(offer.id)}><span>
+        <b>{offer.name} · {donor(offer)}</b><small>{[placeLabel(offer.location),away(offer)].filter(Boolean).join(' · ')}</small>
+        <small>{offer.available} available · {readiness[offer.status??''] || 'Pickup needed'}</small></span><Tick on={draft===offer.id}/></button>)}
+      {result?.complete && !offers.length && <p>No eligible offers. Try another distance or manual matching.</p>}
+      {offers.length>0 && <details onToggle={e=>setMap(e.currentTarget.open)}><summary>View pickup map</summary>
+        {map && <MatchMap need={need} offers={offers} active={active} highlight={setActive}/>}</details>}
+      <button className="btn" disabled={!valid} onClick={()=>{
+        if(selected!==draft)setQuantity(undefined);
+        setSelected(draft); setSavedSearch(search); setOpened(false); action.setError('');
+      }}>{grouped?'Use this plan':'Use this offer'}</button>
+    </OfferSheet>}
+  </div>;
 }
 
 function MatchMap({
