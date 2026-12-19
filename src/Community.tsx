@@ -11,6 +11,7 @@ import {stateForCity} from './india-locations';
 import VoiceInput from './VoiceInput';
 import {certificatePdf,createCertificate} from './certificate';
 import {isNgoPage} from './ngo-navigation';
+import {browsingPlace} from './places';
 import './rewards.css';
 import './profile.css';
 
@@ -73,26 +74,21 @@ function AssistantConversation({page,organisation,accountId,compact=false,back,o
     action.setError('');
     inputRef.current?.focus();
   }
-  const linkFor=(reply:AssistantReply)=>({
-    request:['/request','Review request draft'],offer:['/donate','Review donation draft'],
-    nearby:organisation?['/ngo/requests','Browse requests']:['/nearby?category='+encodeURIComponent(reply.category),'Browse nearby needs'],
-    volunteer:['/opportunities','Find volunteer opportunities'],delivery:['/ai/update','Review delivery update'],
-    answer:undefined,
-  }[reply.intent]);
   async function ask(value:string){
     if(action.pending||!action.requireSignIn()||!value.trim())return;
     setQuestion('');
     const history=turns.flatMap(turn=>turn.reply?[{question:turn.question.slice(0,1000),answer:turn.reply.message.slice(0,1200)}]:[]).slice(-6);
     setTurns(previous=>[...previous.filter(turn=>!turn.failed),{question:value}]);
-    const result=await action.run<AssistantReply>('/ai/assistant','POST',{text:value,page,history},false);
+    // The place chosen for browsing (or "use my location") lets the assistant suggest the nearest requests.
+    const place=accountId?browsingPlace({id:accountId,city:''}):undefined;
+    const location=place&&{latitude:place.latitude,longitude:place.longitude,city:place.city,label:place.label};
+    const result=await action.run<AssistantReply>('/ai/assistant','POST',{text:value,page,history,...(location?{location}:{})},false);
     setTurns(previous=>previous.map((turn,index)=>index===previous.length-1?(result?{...turn,reply:result}:{...turn,failed:true}):turn));
   }
-  // The suggested next step for the reply's intent comes first, then the pages the assistant picked.
-  function replyLinks(reply:AssistantReply,question:string){
-    const intent=linkFor(reply);
-    const links=[...(intent?[{path:intent[0],label:intent[1],state:{assistant:reply,question}}]:[]),...(reply.links||[]).map(item=>({...item,state:undefined}))];
+  // Buttons are the pages the backend found for this reply.
+  function replyLinks(reply:AssistantReply){
     const seen=new Set<string>();
-    return links.filter(item=>{
+    return (reply.links||[]).filter(item=>{
       const base=item.path.split('?')[0];
       if(seen.has(base)||(organisation&&!isNgoPage(item.path)))return false;
       seen.add(base);return true;
@@ -112,15 +108,15 @@ function AssistantConversation({page,organisation,accountId,compact=false,back,o
       {!signedIn&&<CTA to="/signin?next=%2Fai">Sign in to ask about your account</CTA>}
       {turns.length===0&&<div className="assistant-prompts">
       {(organisation?['What stock is available for distribution?','Which requests are assigned to my NGO?','What collections are pending?']:
-        ['How many blankets have I donated this month?','What are my active requests?','What volunteering activities are available?']).map(prompt=><button key={prompt} className="assistant-prompt" disabled={action.pending} onClick={()=>void ask(prompt)}>{prompt}</button>)}
+        ['Where can I donate near me?','What is the status of my requests?','How many blankets have I donated this month?']).map(prompt=><button key={prompt} className="assistant-prompt" disabled={action.pending} onClick={()=>void ask(prompt)}>{prompt}</button>)}
       </div>}
       {turns.map((turn,index)=>{
         const reply=turn.reply;
         const last=index===turns.length-1;
         return <div className="assistant-turn" key={index}><div className="bubble out">{turn.question}</div>
           {reply&&<div className="assistant-message"><AssistantAvatar/><div className="assistant-response">
-            <div className="bubble assistant-answer">{reply.message}{reply.draft?.questions.map(item=><p key={item}>{item}</p>)}</div>
-            {replyLinks(reply,turn.question).map(item=><Link key={item.path} to={item.path} state={item.state} className="assistant-prompt assistant-link" onClick={onNavigate}>{item.label}<ArrowUpRight size={14} aria-hidden="true"/></Link>)}
+            <div className="bubble assistant-answer">{reply.message}</div>
+            {replyLinks(reply).map(item=><Link key={item.path} to={item.path} className="assistant-prompt assistant-link" onClick={onNavigate}>{item.label}<ArrowUpRight size={14} aria-hidden="true"/></Link>)}
           </div></div>}
           {turn.failed&&<div className="assistant-message"><AssistantAvatar/><div className="assistant-response">
             <div className="bubble assistant-answer"><span className="error-text">{(last&&action.error)||'I couldn’t answer that just now.'}</span></div>
@@ -143,33 +139,26 @@ function AssistantConversation({page,organisation,accountId,compact=false,back,o
 export function VoiceUpdate(){
   const {signedIn}=useLive();
   const organisation=useProfile().data?.organisationId;
-  const {state}=useLocation();
-  const incoming=state?.assistant as AssistantReply|undefined;
-  const [phrase,setPhrase]=useState<string>(state?.question||'');
+  const [phrase,setPhrase]=useState('');
   const [selected,setSelected]=useState('');
-  const [quantity,setQuantity]=useState<number|undefined>(incoming?.quantity||undefined);
+  const [quantity,setQuantity]=useState<number|undefined>();
   const go=useNavigate();
   const action=useAction();
-  const analysis=useAction();
   const result=useRemote<Allocation[]>(signedIn?'/allocations':null);
   const allocations=result.data?.filter(item=>item.canSubmit)||[];
   const current=allocations.find(item=>item.id===selected)||allocations[0];
   const maximum=current?Math.min(current.reserved,current.received||current.reserved):0;
   const count=Math.min(quantity||1,maximum);
-  return <><Heading title="Do it with AI" back="/ai"/><div className="split"><div className="art-intro"><Art name="mic"/>
+  return <><Heading title="Delivery update" back="/commitment"/><div className="split"><div className="art-intro"><Art name="mic"/>
     <h2>Prepare a delivery update</h2></div>
-    <section className="panel stack"><Status {...result}/><Status error={action.error||analysis.error}/>
+    <section className="panel stack"><Status {...result}/><Status error={action.error}/>
       {!signedIn&&<CTA to="/signin?next=%2Fai%2Fupdate">Sign in to review delivery</CTA>}
       {result.data&&!current&&<p>No contribution is ready for a delivery update.</p>}
       {current&&<><label>Contribution<select value={current.id} onChange={e=>setSelected(e.target.value)}>
         {allocations.map(item=><option key={item.id} value={item.id}>{item.item?.name} ? {item.location?.area}</option>)}
       </select></label><label>Delivery update<textarea maxLength={400} value={phrase} onChange={e=>setPhrase(e.target.value)}/></label>
       <VoiceInput onText={value=>setPhrase(value.slice(0,400))}/>
-      <button className="btn secondary" disabled={analysis.pending||!phrase.trim()} onClick={async()=>{
-        const reply=await analysis.run<AssistantReply>('/ai/assistant','POST',{text:phrase},false);
-        if(reply?.intent==='delivery'&&reply.quantity)setQuantity(reply.quantity);
-        else if(reply)analysis.setError('Choose the number you delivered below.');
-      }}>Prepare with AI</button><h2>Review update</h2>
+      <h2>Review update</h2>
       <div className="line">Delivered now<Count value={count} max={maximum} onChange={setQuantity}/></div>
       <button className="btn" disabled={action.pending||!count} onClick={async()=>{
         if(await action.run('/allocations/'+current.id,'PATCH',{action:'submit',quantity:count,note:phrase}))

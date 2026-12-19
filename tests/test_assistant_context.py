@@ -1,10 +1,11 @@
 import json
 import unittest
 from datetime import datetime, timezone
+from decimal import Decimal
 from unittest.mock import patch
 
 from backend import ai
-from backend.assistant_context import retrieve
+from backend.assistant_context import parse_plan, render, retrieve
 from backend.domain import record
 from backend.storage import json_value
 
@@ -65,49 +66,118 @@ class AssistantContextTests(unittest.TestCase):
         self.assertEqual(history['confirmedThisMonthByCategory'], {'Blankets': 4})
         self.assertEqual(history['confirmedLifetimeByCategory'], {'Blankets': 4})
 
+    def need(self, identifier, area, latitude, longitude, items, reporter='someone', city='Jaipur'):
+        # DynamoDB returns numbers as Decimal.
+        location = {'city': city, 'area': area, 'latitude': Decimal(str(latitude)), 'longitude': Decimal(str(longitude)),
+                    'address': 'Private gate 4'}
+        rows = [record('request', id=identifier, reporterId=reporter, beneficiary='Someone else', description='Cold night',
+                       location=location, contact='98765 43210', itemIds=[item['id'] for item in items], organisationId=None,
+                       urgent=False, createdAt=datetime.now(timezone.utc).isoformat())]
+        return rows + [record('item', requestId=identifier, received=0, delivered=0, reserved=0, **item) for item in items]
+
+    def ask(self, database, user, request, replies):
+        with patch.object(ai, 'store', return_value=database), patch.object(ai, 'converse', side_effect=replies) as model:
+            return ai.assistant(request, {'sub': user}), model
+
     def test_model_cannot_supply_arbitrary_source_links(self):
-        model = {'intent': 'answer', 'message': 'Your donation is recorded.', 'citations': ['999', '1']}
-        source = {'id': '1', 'title': 'Your profile', 'kind': 'live', 'path': '/profile', 'data': {}}
-        with patch.object(ai, 'store'), patch.object(ai, 'retrieve', return_value=('Question', [], [source])), \
-                patch.object(ai, 'converse', return_value=json.dumps(model)):
-            result = ai.assistant({'text': 'Question'}, {'sub': 'donor-a'})
-        self.assertEqual(result['sources'], [{'id': '1', 'title': 'Your profile', 'kind': 'live', 'path': '/profile'}])
+        plan = {'tools': ['my_donations'], 'category': '', 'place': '', 'about': '', 'help': []}
+        answer = {'reply': 'You have 4 confirmed blankets.', 'links': ['999', '/admin', '2', '2']}
+        result, _ = self.ask(self.database, 'donor-a', {'text': 'How many blankets did I give?'},
+                             [json.dumps(plan), json.dumps(answer)])
+        self.assertEqual(result['links'], [{'label': 'My donations', 'path': '/donations/track'}])
+        self.assertNotIn('draft', result)
 
-    def test_reply_survives_a_loose_draft_and_links_only_retrieved_paths(self):
-        model = {'intent': 'offer', 'message': 'You can list blankets or help a nearby request.',
-                 'draft': {'locationHint': None, 'items': [{'category': 'Blankets', 'name': 'Blanket',
-                                                             'specifications': {}}]},
-                 'citations': ['2'], 'links': ['2', '999', '1', '2']}
-        sources = [{'id': '1', 'title': 'Offer help', 'label': 'Offer help', 'kind': 'guide', 'path': '/offer', 'data': ''},
-                   {'id': '2', 'title': 'Community request', 'label': 'Blanket needed in Test locality',
-                    'kind': 'live', 'path': '/requests/request-a', 'data': {}}]
-        fenced = 'Here is the answer:\n```json\n' + json.dumps(model) + '\n```'
-        with patch.object(ai, 'store'), patch.object(ai, 'retrieve', return_value=('Question', [], sources)), \
-                patch.object(ai, 'converse', return_value=fenced):
-            result = ai.assistant({'text': 'Question'}, {'sub': 'donor-a'})
-        self.assertEqual(result['message'], model['message'])
-        self.assertEqual(result['draft']['items'][0]['category'], 'Blankets')
-        self.assertEqual(result['links'], [{'label': 'Blanket needed in Test locality', 'path': '/requests/request-a'},
-                                           {'label': 'Offer help', 'path': '/offer'}])
+    def test_answer_reads_short_lines_without_coordinates_or_private_details(self):
+        database = ReadOnlyFixture(list(self.database.rows.values()) + self.need(
+            'need-1', 'Malviya Nagar', 26.85, 75.81, [{'id': 'line-1', 'category': 'Blankets', 'name': 'Blanket', 'total': 2, 'outstanding': 2}]))
+        plan = {'tools': ['nearby'], 'category': 'blankets', 'place': '', 'about': '', 'help': []}
+        answer = {'reply': 'A blanket request in Malviya Nagar needs 2 blankets.', 'links': ['3', '2'], 'draft': {'items': []}}
+        result, model = self.ask(database, 'donor-a', {'text': 'kambal kahan de sakta hoon', 'page': '/ai',
+                                                       'location': {'latitude': 26.9, 'longitude': 75.8, 'label': 'C Scheme, Jaipur'}},
+                                 [json.dumps(plan), json.dumps(answer)])
+        sent = model.call_args_list[1].args[1]
+        self.assertIn('Blanket: 2 of 2 still needed · Malviya Nagar, Jaipur', sent)
+        self.assertIn('km away', sent)
+        self.assertIn('ownLocation: C Scheme, Jaipur', sent)
+        for private in ('26.85', '75.81', '26.9', 'Private gate', '98765'):
+            self.assertNotIn(private, sent)
+        self.assertEqual(result['message'], answer['reply'])
+        self.assertEqual(result['links'], [{'label': 'Blanket needed in Malviya Nagar', 'path': '/requests/need-1'},
+                                           {'label': 'See all requests for blankets', 'path': '/nearby?category=Blankets'}])
 
-    def test_plain_text_model_reply_is_still_shown(self):
-        with patch.object(ai, 'store'), patch.object(ai, 'retrieve', return_value=('Hi', [], [])), \
-                patch.object(ai, 'converse', return_value='Hello! How can I help you today?'):
-            result = ai.assistant({'text': 'Hi'}, {'sub': 'donor-a'})
-        self.assertEqual((result['intent'], result['message'], result['links']), ('answer', 'Hello! How can I help you today?', []))
+    def test_greetings_skip_the_planning_call_and_plain_text_is_still_shown(self):
+        result, model = self.ask(self.database, 'donor-a', {'text': 'Hi!'}, ['Hello! How can I help you today?'])
+        self.assertEqual(model.call_count, 1)
+        self.assertEqual((result['message'], result['links']), ('Hello! How can I help you today?', []))
+
+    def test_unusable_plan_falls_back_to_keywords(self):
+        database = ReadOnlyFixture(list(self.database.rows.values()) + self.need(
+            'need-1', 'Malviya Nagar', 26.85, 75.81, [{'id': 'line-1', 'category': 'Blankets', 'name': 'Blanket', 'total': 2, 'outstanding': 2}]))
+        result, model = self.ask(database, 'donor-a', {'text': 'i want to donate blankets'},
+                                 ['I am not sure', json.dumps({'reply': 'Malviya Nagar needs blankets.'})])
+        self.assertIn('Blanket: 2 of 2 still needed', model.call_args_list[1].args[1])
+        self.assertEqual(result['links'], [{'label': 'Blanket needed in Malviya Nagar', 'path': '/requests/need-1'}])
+
+    def test_nearest_requests_come_first_from_the_browsing_location(self):
+        far = self.need('far', 'Sitapura', 26.78, 75.85, [{'id': 'far-1', 'category': 'Food', 'name': 'Meals', 'total': 5, 'outstanding': 5}])
+        near = self.need('near', 'C Scheme', 26.91, 75.80, [{'id': 'near-1', 'category': 'Food', 'name': 'Ration kit', 'total': 3, 'outstanding': 1}])
+        database = ReadOnlyFixture(list(self.database.rows.values()) + far + near)
+        plan = {'tools': ['nearby'], 'category': 'Food', 'place': '', 'about': '', 'help': []}
+        _, _, sources = retrieve(database, {'sub': 'donor-a'}, {'text': 'where can I give food',
+                                                               'location': {'latitude': 26.9, 'longitude': 75.8}}, plan)
+        requests = [row for row in sources if row['title'] == 'Open request']
+        self.assertEqual([row['path'] for row in requests], ['/requests/near', '/requests/far'])
+        self.assertIn('Ration kit: 1 of 3 still needed', requests[0]['data'])
+
+    def test_requests_without_a_quantity_get_a_plain_status(self):
+        mine = self.need('mine', 'Bani Park', 26.93, 75.79, [{'id': 'mine-1', 'category': 'Blankets', 'name': 'Blanket', 'total': 1,
+                                                               'outstanding': 1, 'quantityUnspecified': True}], reporter='donor-a')
+        database = ReadOnlyFixture(list(self.database.rows.values()) + mine)
+        plan = {'tools': ['my_requests'], 'category': '', 'place': '', 'about': '', 'help': []}
+        _, _, sources = retrieve(database, {'sub': 'donor-a'}, {'text': 'status of my request'}, plan)
+        line = next(row['data'] for row in sources if row['title'] == 'Your request')
+        self.assertTrue(line.startswith('Blanket: still needed · Bani Park, Jaipur'))
+        self.assertNotIn(' of ', line)
+
+    def test_plan_drops_unknown_tools_and_organisation_tools_for_individuals(self):
+        plan = parse_plan({'tools': ['nearby', 'delete_everything', 'ngo'], 'category': 'quilts', 'place': 'Jaipur',
+                           'help': ['offer_help', 'ngo', 'unknown']}, organisation=None)
+        self.assertEqual((plan['tools'], plan['category'], plan['place'], plan['help']), (['nearby'], '', 'Jaipur', ['offer_help']))
+        self.assertEqual(parse_plan({'tools': ['ngo'], 'category': 'Blankets'}, organisation='org-a')['tools'], ['ngo'])
+        self.assertIsNone(parse_plan(['nearby'], organisation=None))
 
     def test_donor_with_a_typo_sees_matching_open_requests_in_their_city(self):
-        location = {'city': 'Jaipur', 'area': 'Malviya Nagar', 'latitude': 26.85, 'longitude': 75.81, 'address': 'Private'}
-        rows = [record('profile', id='donor-c', name='Donor', city='Jaipur', saved=[], preferences={}),
-                record('request', id='need-1', reporterId='someone', beneficiary='Someone else', description='Cold night',
-                       location=location, contact='x', itemIds=['line-1'], organisationId=None, urgent=False,
-                       createdAt=datetime.now(timezone.utc).isoformat()),
-                record('item', id='line-1', requestId='need-1', category='Blankets', name='Blanket', total=2,
-                       outstanding=2, reserved=0, received=0, delivered=0)]
+        rows = [record('profile', id='donor-c', name='Donor', city='Jaipur', saved=[], preferences={})] + self.need(
+            'need-1', 'Malviya Nagar', 26.85, 75.81, [{'id': 'line-1', 'category': 'Blankets', 'name': 'Blanket', 'total': 2, 'outstanding': 2}])
         database = ReadOnlyFixture(list(self.database.rows.values()) + rows)
         _, _, sources = retrieve(database, {'sub': 'donor-c'}, {'text': 'i want to donate balnkets', 'page': '/ai'})
         requests = [row for row in sources if row['path'] == '/requests/need-1']
         self.assertEqual(requests[0]['label'], 'Blanket needed in Malviya Nagar')
-        summary = next(row for row in sources if row['title'] == 'Nearby requests summary')
-        self.assertEqual((summary['path'], summary['label']), ('/nearby?category=Blankets', 'See all requests for blankets in Jaipur'))
-        self.assertNotIn('Private', json.dumps(sources, default=json_value))
+        summary = next(row for row in sources if row['title'] == 'Open requests')
+        self.assertEqual((summary['path'], summary['label']), ('/nearby?category=Blankets', 'See all requests for blankets'))
+        self.assertIn('1 open request for Blankets in Jaipur', summary['data'])
+        self.assertNotIn('Private', render(sources))
+
+    def test_reply_language_follows_only_the_latest_message(self):
+        self.assertEqual(ai.reply_language('What is the status of my requests?'), 'English')
+        self.assertTrue(ai.reply_language('khana kahan donate karu').startswith('Hinglish'))
+        self.assertTrue(ai.reply_language('mere paas kuch purane sweater hain').startswith('Hinglish'))
+        self.assertEqual(ai.reply_language('मुझे कंबल दान करना है'), 'Hindi in Devanagari script')
+
+    def test_plain_reply_with_a_links_line_becomes_buttons_and_named_requests_get_one(self):
+        database = ReadOnlyFixture(list(self.database.rows.values()) + self.need(
+            'need-1', 'Malviya Nagar', 26.85, 75.81, [{'id': 'line-1', 'category': 'Blankets', 'name': 'Blanket', 'total': 2, 'outstanding': 2}]))
+        plan = {'tools': ['nearby'], 'category': 'Blankets', 'place': '', 'about': '', 'help': []}
+        result, _ = self.ask(database, 'donor-a', {'text': 'is the malviya nagar blanket request open?'},
+                             [json.dumps(plan), 'Yes, the request in Malviya Nagar still needs 2 blankets.\n\nLinks: [2]'])
+        self.assertEqual(result['message'], 'Yes, the request in Malviya Nagar still needs 2 blankets.')
+        self.assertEqual([link['path'] for link in result['links']], ['/requests/need-1', '/nearby?category=Blankets'])
+
+    def test_data_ids_written_in_the_reply_become_buttons(self):
+        database = ReadOnlyFixture(list(self.database.rows.values()) + self.need(
+            'need-1', 'Malviya Nagar', 26.85, 75.81, [{'id': 'line-1', 'category': 'Blankets', 'name': 'Blanket', 'total': 2, 'outstanding': 2}]))
+        plan = {'tools': ['nearby'], 'category': 'Blankets', 'place': '', 'about': '', 'help': []}
+        result, _ = self.ask(database, 'donor-a', {'text': 'kambal kahan du'},
+                             [json.dumps(plan), json.dumps({'reply': 'Ek request hai [3], 2 kambal chahiye [2, 3].', 'links': []})])
+        self.assertEqual(result['message'], 'Ek request hai, 2 kambal chahiye.')
+        self.assertEqual([link['path'] for link in result['links']], ['/requests/need-1', '/nearby?category=Blankets'])

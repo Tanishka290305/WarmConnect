@@ -109,12 +109,13 @@ export type Extraction = {
   urgent?:boolean; beneficiaryCount?:number; requiredBy?:string;
   items:{category:string; name:string; quantity:number|null; specifications?:string}[];
 };
+// The assistant only chats: a reply and buttons to pages the backend found. draft is never sent any more;
+// it stays optional for forms that still read an older reply from navigation state.
 export type AssistantReply = {
-  intent:'request'|'offer'|'nearby'|'volunteer'|'delivery'|'answer';
-  message:string; category:string; quantity:number|null; draft:Extraction|null;
-  sources?: {id:string; title:string; path:string; kind:'guide'|'live'}[];
+  message:string;
   links?: {label:string; path:string}[];
   dataAsOf?:string;
+  draft?:Extraction|null;
 };
 
 export type Resource = {category: string; name: string; quantity: number; specifications?: string};

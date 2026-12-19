@@ -18,7 +18,7 @@ PAGES = (
     ('nearby', '/map', 'Map', 'map location geography nearby weather forecast cold नक्शा मौसम',
      'Map shows approximate request, offer, organisation and activity locations. Request priority can consider cached weather and reported urgency. Exact coordination details are restricted to participants.'),
     ('request_help', '/request', 'Request help', 'request report need create post help chahiye जरूरत चाहिए मदद',
-     'Request help accepts text or voice, beneficiary, resources, quantities, location and contact. AI can draft fields. Review the draft and submit it yourself.'),
+     'Request help accepts text or voice, beneficiary, resources, quantities, location and contact. On that page you can describe the need in your own words and the page fills in the form for you to review and submit yourself.'),
     ('request_help', '/review', 'Review a request', 'review draft report submit edit समीक्षा',
      'Review the request details and correct any missing fields before submitting.'),
     ('offers', '/donations/track', 'My donations', 'donations donated offered track history stock contribution blanket diya daan दान',
@@ -31,8 +31,6 @@ PAGES = (
      'Commitments show reserved contributions, delivery progress and actions available to the signed-in participant. To pledge, open a request, choose a resource and quantity, and review the contribution. Coordination details are available only to authorized active participants. A submission becomes confirmed only after the eligible recipient confirms it.'),
     ('allocations', '/confirm', 'Confirm deliveries', 'confirm received pending delivery confirmation प्राप्त पुष्टि',
      'Confirm deliveries displays eligible pending confirmations. Review the amount before accepting or returning a submission.'),
-    ('allocations', '/ai/update', 'Delivery update', 'delivery update delivered speech voice number पहुंचाया दिया',
-     'Do it with AI can interpret a delivery statement. Select the actual contribution and review the quantity before submitting for confirmation.'),
     ('opportunities', '/opportunities', 'Volunteer opportunities', 'volunteer activity activities event ngo opportunities interest join seva स्वयंसेवक अवसर',
      'Find open organisation activities, view requirements and register interest. My activity shows your commitments and interests.'),
     ('opportunities', '/volunteer', 'Help in person', 'volunteer nearby direct activity seva मदद',
@@ -60,7 +58,7 @@ PAGES = (
     ('ngo', '/distribution', 'Distribution planning', 'distribution matching stock allocation distribute वितरित वितरण',
      'The organisation donation details page shows donor contact information, the donation lifecycle and a direct donation chat. To assign collected supplies to a request, use Smart Matching.'),
     ('assistant', '/ai', 'WarmConnect AI', 'assistant chatbot ai bot how what page help कैसे',
-     'The AI assistant can answer questions with authorized live records and application guide sources, and prepare request, donation or delivery drafts for review.'),
+     'WarmConnect AI is a chat assistant. It answers questions about nearby requests, your requests, pledges, donations and activities using your live records, and suggests pages to open. It does not fill in forms or make changes for you.'),
 )
 
 NGO_TOPICS = {'ngo'}

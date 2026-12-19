@@ -1,18 +1,35 @@
-"""Role-aware retrieval from the application guide and current DynamoDB records."""
-import json
+"""Role-aware data lookup for the WarmConnect chat assistant.
+
+The assistant first works out what a message needs (a small model call, see ai.PLAN_PROMPT). This module
+then reads only that data on the person's behalf and turns each record into one short numbered line, so the
+answering call stays small. Button paths and labels are built here, never taken from model output.
+"""
 import re
 from collections import Counter
+from datetime import datetime
 from difflib import get_close_matches
 from functools import lru_cache
-from datetime import datetime, timezone
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from . import messages, opportunities
 from .assistant_knowledge import NGO_TOPICS, PAGES
-from .domain import CATEGORIES, Problem, public_description, text
+from .domain import CATEGORIES, Problem, coordinates, public_description, text
 from .service import Community
-from .storage import json_value
 from .weather import INDIA
+
+TOOLS = ('nearby', 'my_requests', 'my_pledges', 'my_donations', 'activities', 'messages', 'impact', 'ngo')
+HELP_TOPICS = tuple(dict.fromkeys(page[0] for page in PAGES))
+DATA_LIMIT = 6000
+EMPTY_PLAN = {'tools': [], 'category': '', 'place': '', 'about': '', 'help': []}
+
+# Keyword fallback, used only when the planning call returns something unusable.
+TOPIC_TOOLS = {'nearby': 'nearby', 'home': 'nearby', 'offer_help': 'nearby', 'requests': 'my_requests',
+               'allocations': 'my_pledges', 'offers': 'my_donations', 'rewards': 'my_donations',
+               'opportunities': 'activities', 'messages': 'messages', 'notifications': 'messages',
+               'impact': 'impact', 'ngo': 'ngo'}
+
+PLEDGE_STATES = {'reserved': 'pledged, not delivered yet', 'awaiting_confirmation': 'marked as delivered, waiting for confirmation',
+                 'partially_delivered': 'partly delivered', 'delivered': 'delivered and confirmed', 'cancelled': 'cancelled'}
 
 
 def words(value):
@@ -42,43 +59,44 @@ def question_words(value):
     return tokens
 
 
-def request_label(row):
-    names = ', '.join(item['name'] for item in row['items'][:3])
-    area = (row.get('location') or {}).get('area') or (row.get('location') or {}).get('city', '')
-    return (names + ' needed in ' + area) if area else names + ' needed'
+def clean(value, limit):
+    return value.strip()[:limit] if isinstance(value, str) else ''
 
 
-def compact(value, fields):
-    return {key: value[key] for key in fields.split() if key in value}
+def known_category(value):
+    folded = clean(value, 40).casefold()
+    return next((name for name in CATEGORIES if folded in {name.casefold(), name.casefold().rstrip('s')}), '') if folded else ''
 
 
-def locality(row):
-    return compact(row.get('location') or {}, 'area city state')
+def parse_plan(value, organisation):
+    """Validate the planning call's JSON. Unknown tools and topics are dropped."""
+    if not isinstance(value, dict):
+        return None
+    tools = value.get('tools') if isinstance(value.get('tools'), list) else []
+    topics = value.get('help') if isinstance(value.get('help'), list) else []
+    return {'tools': list(dict.fromkeys(tool for tool in tools if tool in TOOLS and (tool != 'ngo' or organisation)))[:4],
+            'category': known_category(value.get('category')),
+            'place': clean(value.get('place'), 60), 'about': clean(value.get('about'), 80),
+            'help': list(dict.fromkeys(topic for topic in topics if topic in HELP_TOPICS
+                                       and (topic not in NGO_TOPICS or organisation)))[:2]}
 
 
-def request_summary(row):
-    return {**compact(row, 'beneficiary priority urgent fulfilled requiredBy mine organisationId distance'),
-            'location': locality(row), 'description': row.get('description', '')[:300],
-            'items': [compact(item, 'name category status quantityUnspecified') if item.get('quantityUnspecified')
-                      else compact(item, 'name category total outstanding reserved delivered status')
-                      for item in row['items']]}
+def keyword_plan(question, history, organisation):
+    tokens = question_words(question)
 
+    def scored(query):
+        # A word and its plural count once, so "blankets" does not outweigh a second, different word.
+        return sorted(((len({token.rstrip('s') for token in query & words(page[3])}), page[0]) for page in PAGES
+                       if page[0] not in NGO_TOPICS or organisation), key=lambda entry: -entry[0])
 
-def offer_summary(row):
-    return {**compact(row, 'name category total available status delivery condition availableFrom availableUntil'),
-            'location': locality(row)}
-
-
-def allocation_summary(row):
-    return {**compact(row, 'quantity reserved delivered pending received status deliveryTime mine reporter coordinator canSubmit canConfirm canReceive'),
-            'item': compact(row.get('item') or {}, 'name category'), 'location': locality(row)}
-
-
-def opportunity_summary(row):
-    return {**compact(row, 'title organisationName category startsAt endsAt volunteersRequired interestedCount interested status'),
-            'location': locality(row), 'description': public_description(row.get('description', '')[:300],
-                (row.get('contact'), (row.get('location') or {}).get('address'))),
-            'requirements': public_description(row.get('requirements', '')[:250], (row.get('contact'),))}
+    ranking = scored(tokens)
+    if ranking[0][0] <= 1 and history:
+        tokens = tokens | words(history[-1]['question'])
+        ranking = scored(tokens)
+    topics = list(dict.fromkeys(topic for score, topic in ranking if score))[:3]
+    return {'tools': list(dict.fromkeys(TOPIC_TOOLS[topic] for topic in topics if topic in TOPIC_TOOLS)),
+            'category': next((name for name in sorted(CATEGORIES) if words(name) <= tokens), ''),
+            'place': '', 'about': '', 'help': topics[:2]}
 
 
 def page_context(raw):
@@ -96,6 +114,18 @@ def page_context(raw):
     return url.path.rstrip('/') or '/home', params
 
 
+def place_context(raw):
+    # The place the person chose for browsing (or their device location). Invalid values are ignored
+    # rather than failing the chat. Coordinates are only used for distances; the model never sees them.
+    if not isinstance(raw, dict):
+        return None
+    try:
+        point = coordinates(raw)
+    except Problem:
+        return None
+    return {**point, 'label': clean(raw.get('label'), 100), 'city': clean(raw.get('city'), 60)}
+
+
 def history_context(data):
     history = data.get('history', [])
     if not isinstance(history, list) or len(history) > 6:
@@ -109,8 +139,126 @@ def history_context(data):
     return turns
 
 
+def read_request(request):
+    return (text(request, 'text', 3000), history_context(request), request.get('page', ''),
+            place_context(request.get('location')))
+
+
+def day(value):
+    try:
+        date = datetime.fromisoformat(value).astimezone(INDIA)
+    except (TypeError, ValueError):
+        return ''
+    return f"{date.day} {date.strftime('%b')}"
+
+
+def place_name(location):
+    location = location or {}
+    return ', '.join(dict.fromkeys(filter(None, (location.get('area'), location.get('city')))))
+
+
+def request_label(row):
+    names = ', '.join(item['name'] for item in row['items'][:3])
+    area = (row.get('location') or {}).get('area') or (row.get('location') or {}).get('city', '')
+    return (names + ' needed in ' + area) if area else names + ' needed'
+
+
+def item_status(item):
+    name, status = item['name'], item.get('status')
+    if item.get('quantityUnspecified'):
+        # No count was given, so the status is a plain word, never "0 of 1".
+        state = ('completed' if status == 'fulfilled' else 'help on the way'
+                 if status in {'fully_pledged', 'in_progress'} else 'still needed')
+        return f'{name}: {state}'
+    if status == 'fulfilled':
+        return f"{name}: all {item['total']} delivered"
+    parts = [f"{item['outstanding']} of {item['total']} still needed" if item['outstanding'] else f"all {item['total']} pledged"]
+    if item.get('reserved'):
+        parts.append(f"{item['reserved']} pledged")
+    if item.get('delivered'):
+        parts.append(f"{item['delivered']} delivered")
+    return f"{name}: {', '.join(parts)}"
+
+
+def request_line(row, posted=False):
+    parts = ['; '.join(item_status(item) for item in row['items'][:4])]
+    if place_name(row.get('location')):
+        parts.append(place_name(row.get('location')))
+    if row.get('distance') is not None:
+        parts.append(f"{row['distance']:g} km away")
+    if row.get('beneficiary') == 'Animal':
+        parts.append('for animals')
+    if row.get('urgent') or row.get('priority') == 'urgent':
+        parts.append('urgent')
+    if row.get('requiredBy') and day(row['requiredBy']):
+        parts.append('needed by ' + day(row['requiredBy']))
+    if posted and day(row.get('createdAt')):
+        parts.append('posted ' + day(row['createdAt']))
+    if row.get('fulfilled'):
+        parts.append('completed')
+    description = (row.get('description') or '').strip()
+    if description:
+        parts.append('"' + description[:90] + '"')
+    return ' · '.join(parts)
+
+
+def pledge_line(row):
+    item = row.get('item') or {}
+    amount = '' if item.get('quantityUnspecified') else f"{row['quantity']} "
+    where = place_name(row.get('location')) or 'a request'
+    if row.get('mine'):
+        lead = f"You pledged {amount}{item.get('name', '')} for a request in {where}"
+    elif row.get('reporter'):
+        lead = f"{amount}{item.get('name', '')} pledged to your request in {where}"
+    else:
+        lead = f"{amount}{item.get('name', '')} for a request in {where}, coordinated by your organisation"
+    parts = [lead, PLEDGE_STATES.get(row.get('status'), str(row.get('status', '')))]
+    if row.get('deliveryTime') and day(row['deliveryTime']) and row.get('status') == 'reserved':
+        parts.append('delivery planned ' + day(row['deliveryTime']))
+    if row.get('canSubmit'):
+        parts.append('next step: mark it as delivered')
+    elif row.get('canConfirm'):
+        parts.append('next step: confirm you received it')
+    return ' · '.join(parts)
+
+
+def offer_line(row):
+    parts = [f"{row['name']}: {row['available']} of {row['total']} available", str(row.get('status', ''))]
+    if place_name(row.get('location')):
+        parts.append(place_name(row.get('location')))
+    return ' · '.join(parts)
+
+
+def activity_line(row):
+    parts = [row['title']]
+    if row.get('organisationName'):
+        parts.append('by ' + row['organisationName'])
+    if day(row.get('startsAt')):
+        parts.append(day(row['startsAt']))
+    if place_name(row.get('location')):
+        parts.append(place_name(row.get('location')))
+    if row.get('volunteersRequired'):
+        parts.append(f"{row['volunteersRequired']} volunteers needed, {row.get('interestedCount', 0)} interested")
+    if row.get('interested'):
+        parts.append('you are interested')
+    return ' · '.join(parts)
+
+
+def flat(value):
+    if isinstance(value, dict):
+        return '; '.join(f'{key}: {flat(item)}' for key, item in value.items() if item not in (None, '', {}, []))
+    if isinstance(value, (list, tuple)):
+        return ', '.join(flat(item) for item in value)
+    return str(value)
+
+
+def render(sources):
+    """The model sees short numbered lines; paths, coordinates and labels stay on the server."""
+    return '\n'.join(f"[{row['id']}] {row['title']}: {flat(row['data'])}" for row in sources)
+
+
 class Retrieval:
-    def __init__(self, database, user, question, page='', history=()):
+    def __init__(self, database, user, question, page='', history=(), location=None):
         self.service = Community(database, user, include_photo_urls=False)
         # The assistant's IAM role is read-only. Use existing cached forecasts;
         # the core application refreshes those forecasts on its normal routes.
@@ -120,67 +268,38 @@ class Retrieval:
         self.profile = database.get('profile#' + self.user) or self.service.profile_record(self.user)
         self.question = question
         self.history = history
+        self.location = location
         self.path, self.params = page_context(page)
         self.sources = []
-        self.token_set = question_words(question)
-        self.selected = set()
+        self.focus = question_words(question)
+        self.plan = dict(EMPTY_PLAN)
+        self._pledges = None
 
     def add(self, title, path, data, kind='live', label=None):
         # IDs, URLs and button labels are generated by the backend, never taken from model output.
         self.sources.append({'id': str(len(self.sources) + 1), 'title': title, 'label': label or title,
                              'path': path, 'kind': kind, 'data': data})
 
-    def rows(self, rows, summarize, title, path, limit=5, label=None):
-        ranked = sorted(rows, key=lambda row: -len(self.token_set & words(
-            json.dumps(summarize(row), ensure_ascii=False, default=json_value))))
-        for row in ranked[:limit]:
-            self.add(title, path(row) if callable(path) else path, summarize(row), label=label(row) if label else None)
+    def ranked(self, rows, describe, limit):
+        # Without a specific record in mind the original order (nearest, newest or most urgent) is kept.
+        if not self.plan['about']:
+            return rows[:limit]
+        return sorted(rows, key=lambda row: -len(self.focus & words(describe(row))))[:limit]
 
-    def guide(self):
-        accessible = [page for page in PAGES if (page[0] not in NGO_TOPICS or self.org)
-                      and (not self.org or page[1] != '/commitment')]
-        current = [page for page in accessible if page[1] == self.path]
-        if self.path.startswith(('/requests/', '/pledge/')):
-            current = [page for page in accessible if page[1] == ('/ngo/requests' if self.org else '/nearby')]
-        elif self.path.startswith('/chats/'):
-            current = [page for page in accessible if page[1] == '/chats']
-        elif self.path.startswith('/opportunities/') and self.path != '/opportunities/new':
-            current = [page for page in accessible if page[1] == '/opportunities']
-        query = self.token_set
-        scores = [(len(query & words(page[3])), page) for page in accessible]
-        if max((score for score, _ in scores), default=0) <= 1 and self.history:
-            query = query | words(self.history[-1]['question'])
-            scores = [(len(query & words(page[3])), page) for page in accessible]
-            self.token_set = query
-        ranked = sorted(scores, key=lambda entry: -entry[0])
-        # Keep the page and the most relevant distinct workflows. Generic help is
-        # available for queries that do not match a specific topic.
-        chosen = list(current)
-        for score, page in ranked:
-            if score and page not in chosen and page[0] not in {item[0] for item in chosen}:
-                chosen.append(page)
-            if len(chosen) >= 5:
-                break
-        if not chosen:
-            chosen = [accessible[0], accessible[1], accessible[-1]]
-        self.selected = {page[0] for page in chosen}
-        for _, path, title, _, guide in chosen:
-            self.add(title, path, guide, 'guide')
+    def pledges(self):
+        if self._pledges is None:
+            self._pledges = self.service.allocations({})
+        return self._pledges
 
     def profile_context(self):
-        profile = compact(self.profile, 'name city state preferences')
-        profile.update({'role': 'organisation member' if self.org else 'individual',
-                        'savedRequestCount': len(self.profile.get('saved', []))})
+        role = 'individual'
         if self.org:
             organisation = self.service.require('organisation', self.org)
-            profile['organisation'] = compact(organisation, 'name city type')
-        self.add('Your profile', '/profile', profile)
-        if self.selected & {'profile', 'settings'}:
-            for identifier in self.profile.get('saved', [])[:5]:
-                row = self.service.store.get('request#' + identifier)
-                if row:
-                    view = self.service.request_view(row)
-                    self.add('Saved request', '/requests/' + identifier, request_summary(view))
+            role = 'member of the organisation ' + organisation.get('name', '')
+        details = {'name': self.profile.get('name', ''), 'role': role, 'profileCity': self.profile.get('city', '')}
+        if self.location:
+            details['ownLocation'] = self.location['label'] or self.location['city'] or 'chosen on the map'
+        self.add('Your profile', '/profile', details)
 
     def selected_record(self):
         match = re.fullmatch(r'/(requests|pledge|chats|opportunities)/([a-zA-Z0-9_-]{1,64})(?:/coordination)?', self.path)
@@ -195,21 +314,20 @@ class Retrieval:
                 kind, identifier = match.groups()
                 if kind in {'requests', 'pledge'}:
                     row = self.service.request_view(self.service.require('request', identifier))
-                    view = request_summary(row)
+                    line = request_line(row, posted=True)
                     forecast = self.service.weather.read(row['location'])
-                    if forecast:
-                        view['weather'] = compact(forecast, 'temperature forecastMinimum windSpeed rainfall cachedAt stale')
-                    self.add('Current request', '/requests/' + identifier, view)
+                    if forecast and forecast.get('forecastMinimum') is not None:
+                        line += f" · forecast low {forecast['forecastMinimum']}°C"
+                    self.add('Request on screen', '/requests/' + identifier, line, label=request_label(row))
                 elif kind == 'chats':
                     row = messages.thread(self.service, identifier)
                     # Conversation access is checked before messages are returned.
-                    self.add('Current conversation', '/chats/' + identifier,
-                             {'title': row['title'], 'topic': row['topic'], 'messages': [
-                                 {'mine': item['mine'], 'text': public_description(item['text'][:300], ())}
-                                 for item in row['messages'][-5:]]})
+                    recent = ' | '.join(('you: ' if item['mine'] else 'them: ') + public_description(item['text'][:160], ())
+                                        for item in row['messages'][-4:])
+                    self.add('Chat on screen', '/chats/' + identifier, f"{row['title']} · {row['topic']} · {recent}")
                 elif identifier != 'new':
                     row = opportunities.view(self.service, self.service.require('opportunity', identifier), self.user)
-                    self.add('Current activity', self.path, opportunity_summary(row))
+                    self.add('Activity on screen', self.path, activity_line(row), label=row['title'])
             if self.path in {'/pickup', '/distribution', '/donations/track'} and self.params.get('offer'):
                 identifier = self.params['offer']
                 if not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', identifier):
@@ -217,137 +335,146 @@ class Retrieval:
                 if self.path == '/pickup':
                     self.service.org_id()
                 row = self.service.view_offer(identifier)
-                self.add('Selected donation', self.path + '?offer=' + identifier, offer_summary(row))
-                if self.path == '/distribution' and not self.org:
-                    matches = self.service.matches(identifier)
-                    self.add('Distribution matches', self.path + '?offer=' + identifier,
-                             {'returnedMatches': len(matches), 'resultsMayBeLimited': len(matches) == 100})
-                    self.rows(matches, lambda row: compact(row, 'name category area outstanding quantity distance reasons'),
-                              'Matching request', lambda row: '/requests/' + row['requestId'])
-            if self.path in {'/commitment', '/confirm', '/ai/update'} and self.params.get('allocation'):
+                self.add('Donation on screen', self.path + '?offer=' + identifier, offer_line(row))
+            if self.path in {'/commitment', '/confirm'} and self.params.get('allocation'):
                 identifier = self.params['allocation']
                 if not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', identifier):
                     return
                 row = self.service.get_allocation(identifier)
                 path = '/requests/' + row['requestId'] if self.org else '/commitment?allocation=' + identifier
-                self.add('Selected contribution', path, allocation_summary(row))
+                self.add('Pledge on screen', path, pledge_line(row))
         except Problem as exc:
             if exc.status not in {403, 404}:
                 raise
-            self.add('Selected record', '/home', 'This record is unavailable to your account.')
+            self.add('Record on screen', '/home', 'This record is unavailable to your account.')
 
-    def needs(self):
-        service = self.service
-        query = {'radius': 'all', 'open': 'true'}
-        if self.path in {'/nearby', '/map', '/volunteer'}:
-            query.update({key: value for key, value in self.params.items()
-                          if key in {'radius', 'latitude', 'longitude', 'category', 'priority', 'beneficiary', 'outstanding', 'city'}})
-        elif self.profile.get('city'):
-            # Start with the person's own city; widen to everywhere only if nothing is open there.
-            query['city'] = self.profile['city']
-        if 'category' not in query:
-            category = next((name for name in sorted(CATEGORIES) if words(name) <= self.token_set), None)
-            if category:
-                query['category'] = category
-        if self.token_set & words('urgent pending outstanding unfulfilled जरूरत'):
-            query['outstanding'] = 'true'
-        rows = service.requests(query)
-        if not rows and 'city' in query and self.path not in {'/nearby', '/map', '/volunteer'}:
-            query.pop('city')
-            rows = service.requests(query)
-        browse = '/nearby' + ('?category=' + query['category'].replace(' ', '%20') if query.get('category') else '')
-        self.add('Nearby requests summary', browse,
-                 {'filters': compact(query, 'city category priority beneficiary outstanding radius'),
-                  'returnedRequests': len(rows), 'resultsMayBeLimited': len(rows) == 150,
-                  'outstandingByCategory': dict(self.item_totals(rows))},
-                 label='See all requests' + (' for ' + query['category'].lower() if query.get('category') else '')
-                       + (' in ' + query['city'] if query.get('city') else ''))
-        self.rows(rows, request_summary, 'Community request', lambda row: '/requests/' + row['id'], label=request_label)
-        if self.path == '/map' or self.token_set & words('weather forecast temperature cold मौसम ठंड'):
-            for row in rows[:3]:
-                forecast = service.weather.read(row['location'])
-                if forecast:
-                    self.add('Cached local forecast', '/requests/' + row['id'],
-                             {'location': locality(row), **compact(forecast, 'temperature forecastMinimum windSpeed rainfall cachedAt stale')})
-        if self.path == '/map':
-            offers = service.nearby_offers(query)
-            self.rows(offers, offer_summary, 'Public map offer', '/map')
-            self.rows(service.organisations(), lambda row: compact(row, 'name city type'), 'Community organisation', '/map')
+    def origin(self):
+        if self.path in {'/nearby', '/map', '/volunteer'} and 'latitude' in self.params:
+            try:
+                return coordinates(self.params)
+            except Problem:
+                pass
+        return {key: self.location[key] for key in ('latitude', 'longitude')} if self.location else None
 
-    @staticmethod
-    def item_totals(rows):
-        result = Counter()
-        for row in rows:
-            for item in row['items']:
-                if not item.get('quantityUnspecified'):
-                    result[item['category']] += item['outstanding']
-        return result
+    def nearby(self):
+        origin = self.origin()
+        rows = self.service.requests({'open': 'true', 'radius': 'all', **(origin or {})})
+        category, place = self.plan['category'], self.plan['place']
+        city = (self.profile.get('city') or '').strip()
 
-    def own_requests(self):
+        def wanted(row):
+            return not category or any(item['category'] == category for item in row['items'])
+
+        def count(values):
+            return f"{len(values)} open request{'s' if len(values) != 1 else ''}" + (' for ' + category if category else '')
+
+        if place:
+            folded = place.casefold()
+            local = [row for row in rows if folded in ' '.join(filter(None, (
+                row['location'].get('area'), row['location'].get('city'), row['location'].get('state')))).casefold()]
+            scope = 'in ' + place
+        elif origin:
+            local, scope = rows, "sorted by distance from the user's location"
+        elif city:
+            local = [row for row in rows if row['location'].get('city', '').casefold() == city.casefold()]
+            scope = 'in ' + city
+        else:
+            local, scope = rows, 'across all cities'
+        shown = [row for row in local if wanted(row)]
+        summary = f'{count(shown)} {scope}'
+        if not shown and local is not rows:
+            # Nothing matching here: the nearest matching requests elsewhere help more than other items.
+            shown = [row for row in rows if wanted(row)]
+            summary += f"; {count(shown)} elsewhere" + (', nearest first' if origin else '')
+        if not shown and category:
+            shown = local or rows
+            summary = f'No open requests for {category} right now. Other open requests' + (', nearest first' if origin else '')
+        if shown and shown[0].get('distance') is not None:
+            summary += f" (nearest is {shown[0]['distance']:g} km away)"
+        if len(rows) == 150:
+            summary += ' (list may be limited)'
+        browse = '/nearby' + ('?category=' + quote(category) if category else '')
+        self.add('Open requests', browse, summary,
+                 label='See all requests' + (' for ' + category.lower() if category else ''))
+        for row in self.ranked(shown, lambda row: request_label(row) + ' ' + row.get('description', ''), 4):
+            self.add('Open request', '/requests/' + row['id'], request_line(row), label=request_label(row))
+
+    def my_requests(self):
         rows = self.service.requests({'mine': 'true', 'radius': 'all'})
-        self.add('Your requests summary', '/my-requests',
-                 {'returnedRequests': len(rows), 'fulfilled': sum(row['fulfilled'] for row in rows),
-                  'resultsMayBeLimited': len(rows) == 150, 'outstandingByCategory': dict(self.item_totals(rows))})
-        self.rows(rows, request_summary, 'Your request', lambda row: '/requests/' + row['id'],
-                  label=lambda row: 'Your request: ' + request_label(row))
+        active = [row for row in rows if not row['fulfilled']]
+        waiting = sum(bool(row['reporter'] and row['canConfirm']) for row in self.pledges())
+        summary = (f'{len(rows)} requests: {len(active)} active, {len(rows) - len(active)} completed' if rows
+                   else 'The user has not posted any requests yet')
+        if waiting:
+            summary += f'; {waiting} deliveries waiting for your confirmation'
+        self.add('Your requests', '/my-requests', summary, label='My requests')
+        ordered = active + [row for row in rows if row['fulfilled']]
+        for row in self.ranked(ordered, lambda row: request_label(row) + ' ' + row.get('description', ''), 4):
+            self.add('Your request', '/requests/' + row['id'], request_line(row, posted=True),
+                     label='Your request: ' + request_label(row))
 
-    def donations(self):
+    def my_pledges(self):
+        rows = [row for row in self.pledges() if row.get('status') != 'cancelled']
+        counts = Counter(row.get('status') for row in rows)
+        summary = (f"{len(rows)} pledges: {counts['reserved']} not delivered yet, {counts['awaiting_confirmation']} waiting for "
+                   f"confirmation, {counts['partially_delivered']} partly delivered, {counts['delivered']} delivered"
+                   if rows else 'No pledges yet')
+        self.add('Request assignments' if self.org else 'Your pledges', '/ngo/requests' if self.org else '/commitment',
+                 summary, label='Requests' if self.org else 'My commitments')
+        ordered = sorted(rows, key=lambda row: not (row.get('canSubmit') or row.get('canConfirm')))
+        for row in self.ranked(ordered, pledge_line, 4):
+            name = (row.get('item') or {}).get('name', '')
+            if self.org:
+                path, label = '/requests/' + row['requestId'], 'Request in ' + (place_name(row.get('location')) or 'your area')
+            elif row.get('mine'):
+                path = '/commitment?allocation=' + row['id']
+                label = 'Your pledge: ' + name + ' for ' + ((row.get('location') or {}).get('area') or 'a request')
+            else:
+                path = ('/confirm?allocation=' + row['id']) if row.get('canConfirm') else '/requests/' + row['requestId']
+                label = ('Confirm ' if row.get('canConfirm') else 'Pledge: ') + name + ' delivery'
+            self.add('Pledge', path, pledge_line(row), label=label)
+
+    def my_donations(self):
         rows = self.service.offers({'mine': 'true'})
-        totals = Counter()
-        month = Counter()
-        monthly = {}
+        totals, month = Counter(), Counter()
         now = datetime.now(INDIA)
         for delivery in self.service.store.list('delivery'):
             if delivery.get('donorId') != self.user:
                 continue
             totals[delivery['category']] += delivery['quantity']
             date = datetime.fromisoformat(delivery['createdAt']).astimezone(INDIA)
-            monthly.setdefault(date.strftime('%Y-%m'), Counter())[delivery['category']] += delivery['quantity']
             if (date.year, date.month) == (now.year, now.month):
                 month[delivery['category']] += delivery['quantity']
         self.add('Your donation history', '/donations/track',
-                 {'listedOffersReturned': len(rows), 'resultsMayBeLimited': len(rows) == 150,
-                  'confirmedLifetimeByCategory': dict(totals), 'confirmedThisMonthByCategory': dict(month),
-                  'confirmedByRecentMonth': {key: dict(monthly[key]) for key in sorted(monthly, reverse=True)[:12]},
-                  'month': now.strftime('%Y-%m'), 'confirmedResources': sum(totals.values()),
-                  'rewardPoints': sum(totals.values()) * 10,
-                  'certificateAvailable': bool(totals), 'confirmedBlankets': totals['Blankets']})
-        self.rows(rows, offer_summary, 'Your listed donation', '/donations/track')
-
-    def allocations(self):
-        rows = self.service.allocations({})
-        self.add('Request assignments' if self.org else 'Your commitments', '/ngo/requests' if self.org else '/commitment',
-                 {'returnedCommitments': len(rows), 'resultsMayBeLimited': len(rows) == 150,
-                  'pendingConfirmations': sum(bool(row['canConfirm']) for row in rows),
-                  'readyToSubmit': sum(bool(row['canSubmit']) for row in rows),
-                  'readyToReceive': sum(bool(row['canReceive']) for row in rows)})
-        self.rows(rows, allocation_summary, 'Your contribution', lambda row: '/requests/' + row['requestId']
-                  if self.org else '/commitment?allocation=' + row['id'])
+                 {'listedDonations': len(rows), 'confirmedThisMonthByCategory': dict(month),
+                  'confirmedLifetimeByCategory': dict(totals), 'rewardPoints': sum(totals.values()) * 10,
+                  'certificateAvailable': bool(totals)}, label='My donations')
+        for row in self.ranked(rows, offer_line, 3):
+            self.add('Your listed donation', '/donations/track', offer_line(row), label='My donations')
 
     def activities(self):
         query = {key: value for key, value in self.params.items() if key in {'city', 'category', 'from', 'until'}} if self.path == '/opportunities' else {}
         rows = opportunities.discover(self.service, query, personalised=True)
-        self.add('Volunteer activities', '/opportunities',
-                 {'openActivitiesReturned': len(rows), 'interestedAmongResults': sum(row['interested'] for row in rows),
-                  'resultsMayBeLimited': len(rows) == 150})
-        self.rows(rows, opportunity_summary, 'Volunteer activity', lambda row: '/opportunities/' + row['id'],
-                  label=lambda row: row['title'])
-        interests = {row['opportunityId'] for row in self.service.store.list('interest')
-                     if row['userId'] == self.user and row['active']}
-        my_activities = [opportunities.view(self.service, row, self.user)
-                         for row in self.service.store.list('opportunity') if row['id'] in interests]
-        self.add('Your volunteering interests', '/opportunities', {'interestedActivities': len(my_activities)})
-        self.rows(my_activities, opportunity_summary, 'Your activity', lambda row: '/opportunities/' + row['id'], 4)
+        mine = sum(bool(row.get('interested')) for row in rows)
+        self.add('Volunteer activities', '/opportunities', f'{len(rows)} open activities; you are interested in {mine}',
+                 label='Volunteer opportunities')
+        for row in self.ranked(rows, activity_line, 3):
+            self.add('Activity', '/opportunities/' + row['id'], activity_line(row), label=row['title'])
 
     def conversations(self):
         rows = messages.list_conversations(self.service)
-        self.add('Your messages', '/chats', {'unreadConversations': sum(row['unread'] for row in rows),
-                                           'returnedConversations': len(rows)})
-        self.rows(rows, lambda row: {**compact(row, 'title topic unread updatedAt'),
-                                    'lastMessage': public_description((row.get('lastMessage') or '')[:180], ())},
-                  'Your conversation', lambda row: '/chats/' + row['id'])
+        self.add('Your chats', '/chats', f"{len(rows)} conversations, {sum(row['unread'] for row in rows)} unread", label='Chats')
+        for row in self.ranked(rows, lambda row: row['title'] + ' ' + row.get('topic', ''), 3):
+            last = public_description((row.get('lastMessage') or '')[:80], ())
+            self.add('Chat', '/chats/' + row['id'], ' · '.join(filter(None, (
+                row['title'], row.get('topic'), 'unread' if row['unread'] else '', last and 'last: ' + last))), label=row['title'])
 
-    def organisation(self):
+    def impact(self):
+        values = self.service.impact({})
+        self.add('Community impact', '/impact', {key: value for key, value in values.items()
+                                                 if isinstance(value, (int, float, str)) and not isinstance(value, bool)})
+
+    def ngo(self):
         if not self.org:
             return
         offers = self.service.offers({})
@@ -357,65 +484,56 @@ class Retrieval:
         for row in stock:
             inventory[row['category']] += row['available']
         requests = [row for row in self.service.requests({'radius': 'all'}) if row['organisationId'] == self.org]
+        unfulfilled = [row for row in requests if not row['fulfilled']]
         activities = [row for row in self.service.store.list('opportunity') if row['organisationId'] == self.org]
         self.add('Organisation dashboard', '/ngo', {
-            'availableStockByCategory': dict(inventory), 'pickupOffersReturned': len(pickups),
-            'assignedRequestsReturned': len(requests), 'assignedUnfulfilled': sum(not row['fulfilled'] for row in requests),
-            'assignedOutstandingByCategory': dict(self.item_totals(requests)), 'publishedActivities': len(activities),
-            'resultsMayBeLimited': True})
-        self.rows(stock, offer_summary, 'Organisation stock', lambda row: '/distribution?offer=' + row['id'], 3)
-        self.rows(pickups, offer_summary, 'Available collection', lambda row: '/pickup?offer=' + row['id'], 3)
-        self.rows(requests, request_summary, 'Assigned request', lambda row: '/requests/' + row['id'], 3)
-        self.rows(activities, opportunity_summary, 'Organisation activity', lambda row: '/opportunities/' + row['id'], 3)
-        groups = self.service.groups({})
-        self.rows(groups, lambda row: compact(row, 'category area city outstanding requestCount forecastMinimum'),
-                  'Grouped demand', '/ngo/requests', 3)
+            'availableStockByCategory': dict(inventory), 'pickupsWaiting': len(pickups),
+            'assignedRequests': len(requests), 'assignedUnfulfilled': len(unfulfilled),
+            'publishedActivities': len(activities)}, label='Donations')
+        for row in stock[:2]:
+            self.add('Organisation stock', '/distribution?offer=' + row['id'], offer_line(row), label='Distribute ' + row['name'])
+        for row in pickups[:2]:
+            self.add('Collection waiting', '/pickup?offer=' + row['id'], offer_line(row), label='Collect ' + row['name'])
+        for row in unfulfilled[:3]:
+            self.add('Assigned request', '/requests/' + row['id'], request_line(row), label=request_label(row))
 
-    def retrieve(self):
-        self.guide()
+    def help(self, topics):
+        accessible = [page for page in PAGES if (page[0] not in NGO_TOPICS or self.org) and page[1] != '/review'
+                      and (not self.org or page[1] != '/commitment')]
+        chosen = [page for topic in topics for page in accessible if page[0] == topic][:3]
+        for _, path, title, _, guide in chosen:
+            self.add(title, path, guide, 'guide')
+
+    def collect(self, plan):
+        own = ' '.join(filter(None, ((self.location or {}).get('label'), (self.location or {}).get('city')))).casefold()
+        if plan['place'] and own and (plan['place'].casefold() in own or own in plan['place'].casefold()):
+            # The person's own location is not a search filter: requests are already sorted by distance from it.
+            plan = {**plan, 'place': ''}
+        if (plan['about'] or plan['place']) and 'nearby' not in plan['tools']:
+            # A request named by item or place may be anyone's, so open requests are checked as well.
+            plan = {**plan, 'tools': plan['tools'] + ['nearby']}
+        self.plan = plan
+        if plan['about']:
+            self.focus |= question_words(plan['about'])
         self.profile_context()
         self.selected_record()
-        topics = self.selected
-        # Donors also see open requests, so "I want to donate blankets" can point at real needs.
-        if topics & {'nearby', 'home', 'request_help', 'offer_help'}:
-            self.needs()
-        if topics & {'requests', 'profile'}:
-            self.own_requests()
-        if topics & {'offers', 'rewards', 'offer_help', 'profile', 'notifications'}:
-            self.donations()
-        if topics & {'allocations', 'ngo', 'notifications', 'profile'}:
-            self.allocations()
-        if topics & {'opportunities', 'profile'} or self.path == '/map':
-            self.activities()
-        if topics & {'messages', 'notifications'}:
-            self.conversations()
-        if 'impact' in topics or 'home' in topics:
-            query = {key: value for key, value in self.params.items() if key in {'period', 'city'}} if self.path == '/impact' else {}
-            self.add('Community impact', '/impact', self.service.impact(query))
-        if 'organisations' in topics:
-            self.rows(self.service.organisations(), lambda row: compact(row, 'name type city'), 'Community organisation', '/opportunities')
-        if 'ngo' in topics or (self.org and self.path == '/map'):
-            self.organisation()
-        # Bound model input and favour summaries plus relevant records.
-        guides = [row for row in self.sources if row['kind'] == 'guide']
-        live = [row for row in self.sources if row['kind'] == 'live']
-        summaries = [row for row in live if not isinstance(row['data'], dict) or row['title'] in {
-            'Your profile', 'Nearby requests summary', 'Your requests summary', 'Your donation history',
-            'Your commitments', 'Volunteer activities', 'Your volunteering interests', 'Your messages',
-            'Community impact', 'Organisation dashboard', 'Distribution matches'
-        } or row['title'].startswith(('Selected', 'Current'))]
-        result = []
-        size = 0
-        for row in guides + summaries + [row for row in live if row not in summaries]:
-            encoded = json.dumps(row, ensure_ascii=False, default=json_value)
-            if size + len(encoded) <= 20000:
-                result.append(row)
-                size += len(encoded)
+        tools = {'nearby': self.nearby, 'my_requests': self.my_requests, 'my_pledges': self.my_pledges,
+                 'my_donations': self.my_donations, 'activities': self.activities, 'messages': self.conversations,
+                 'impact': self.impact, 'ngo': self.ngo}
+        for tool in plan['tools']:
+            tools[tool]()
+        self.help(plan['help'])
+        # Bound what the answering call reads. Earlier sources (profile, screen, summaries) come first.
+        result, size = [], 0
+        for row in self.sources:
+            size += len(flat(row['data'])) + len(row['title']) + 8
+            if size > DATA_LIMIT:
+                break
+            result.append(row)
         return result
 
 
-def retrieve(database, user, request):
-    question = text(request, 'text', 3000)
-    history = history_context(request)
-    lookup = Retrieval(database, user, question, request.get('page', ''), history)
-    return question, history, lookup.retrieve()
+def retrieve(database, user, request, plan=None):
+    question, history, page, location = read_request(request)
+    lookup = Retrieval(database, user, question, page, history, location)
+    return question, history, lookup.collect(plan or keyword_plan(question, history, lookup.org))

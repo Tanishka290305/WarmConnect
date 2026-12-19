@@ -7,15 +7,21 @@ from backend.domain import Problem
 
 
 class OptionalServices(unittest.TestCase):
-    def test_assistant_delivery_only_returns_reviewable_data(self):
-        with patch.object(ai, 'store'), patch.object(ai, 'retrieve', return_value=('Maine do blankets deliver kiye.', [], [])), patch.object(ai, 'converse', return_value=json.dumps({
-            'intent': 'delivery', 'message': 'Review your update.', 'quantity': 2,
-            'category': 'Blankets', 'draft': None,
+    def test_assistant_only_chats_even_when_the_model_returns_a_delivery_draft(self):
+        class Empty:
+            def get(self, key):
+                return None
+
+            def list(self, kind):
+                return iter(())
+
+        with patch.object(ai, 'store', return_value=Empty()), patch.object(ai, 'converse', return_value=json.dumps({
+            'intent': 'delivery', 'message': 'Open your commitment to mark the delivery.', 'quantity': 2,
+            'category': 'Blankets', 'draft': {'items': []},
         })):
             result = ai.assistant({'text': 'Maine do blankets deliver kiye.'}, {'sub': 'local-donor'})
-        self.assertEqual({key: result[key] for key in ('intent', 'message', 'quantity', 'category', 'draft')},
-                         {'intent': 'delivery', 'message': 'Review your update.',
-                          'quantity': 2, 'category': 'Blankets', 'draft': None})
+        self.assertEqual(result['message'], 'Open your commitment to mark the delivery.')
+        self.assertEqual(set(result), {'message', 'links', 'dataAsOf'})
 
     def test_media_rejects_cross_account_access_before_calling_s3(self):
         with patch.object(media, 's3') as client, self.assertRaises(Problem) as error:
