@@ -289,32 +289,48 @@ def verify_smart_matching(browser):
         response = page.request.post(BASE + '/api/' + path, headers={
             'Authorization': 'Bearer local-' + role, 'Idempotency-Key': uuid4().hex}, data=data)
         assert response.status == 201, response.text()
+        return response.json()
 
-    post('requests', 'reporter', {'description': tag, 'beneficiary': 'Someone else',
+    need = post('requests', 'reporter', {'description': tag, 'beneficiary': 'Someone else',
          'location': location, 'contact': 'private@example.invalid', 'urgent': True,
          'items': [{'name': 'Warm bedding', 'category': 'Blankets', 'quantity': 17}]})
-    for qty in (5, 5, 7):
+    for qty in (5, 5, 7, 1):
         post('offers', 'donor', {'location': location, 'contact': 'donor@example.invalid',
              'items': [{'name': 'Unused quilts', 'category': 'Blankets', 'quantity': qty}]})
+    path = '/api/smart-matching/' + need['items'][0]['id']
+    eligible = page.request.get(BASE + path, params={'mode': 'manual', 'q': area},
+                                headers={'Authorization': 'Bearer local-ngo'}).json()
+    ranked = sorted(eligible['offers'], key=lambda offer: -offer['available'])
+    recommended = [{**offer, 'score': 90, 'reason': 'Quilts can meet this bedding request.'} for offer in ranked]
+    page.route('**' + path + '?mode=ai&*', lambda route: route.fulfill(json={**eligible, 'offers': recommended}))
     fixture(page, 'ngo')
     visit(page, '/ngo/requests')
     page.locator('article').filter(has_text=area).get_by_role('link',name='View request',exact=False).click()
     expect(page.get_by_text('Request status',exact=True)).to_be_visible()
     expect(page.get_by_role('heading',name='Smart Matching',exact=True)).to_be_visible()
-    page.get_by_role('button',name='Manual matching').click()
-    page.get_by_label('Search donor locations or items').fill(area)
-    checks = page.get_by_role('checkbox',name='Select Unused quilts')
-    expect(checks).to_have_count(3)
-    for checkbox in checks.all():
-        checkbox.check()
-    expect(page.get_by_role('heading',name='17 of 17 matched')).to_be_visible()
-    page.locator('.sm-info').first.click()
-    expect(page.locator('.sm-donor.active')).to_have_count(1)
-    expect(page.locator('.sm-map .leaflet-overlay-pane path')).to_have_count(7)
+    plan = page.get_by_role('region', name='Reservation plan')
+    expect(plan.get_by_text('17 of 17 units selected')).to_be_visible()
+    expect(page.locator('.sm-map')).to_have_count(0)
     page.set_viewport_size({'width':390,'height':844})
+    page.get_by_role('button',name='Switch 1 unit',exact=True).click()
+    expect(plan.get_by_text('17 of 17 units selected')).to_be_visible()
+    expect(plan.get_by_role('spinbutton',name='Units to reserve for Unused quilts (1 available)',exact=True)).to_have_value('1')
+    split = plan.get_by_role('spinbutton',name='Units to reserve for Unused quilts (5 available)',exact=True)
+    expect(split.last).to_have_value('4')
+    page.get_by_text('Filters',exact=False).filter(has_text='Within 25 km').click()
+    page.get_by_label('Search donor locations or items').fill(area)
+    expect(plan.get_by_role('spinbutton',name='Units to reserve for Unused quilts (1 available)',exact=True)).to_have_value('1')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-    page.get_by_role('button',name='Confirm 3 matches').click()
-    expect(page.get_by_text('17 items reserved for delivery.',exact=False)).to_be_visible()
+    page.get_by_role('button',name='Manual matching').click()
+    expect(plan.get_by_text('0 of 17 units selected')).to_be_visible()
+    for qty in (5, 5, 7):
+        page.get_by_role('button',name=f'Add {qty} units',exact=True).first.click()
+    expect(plan.get_by_text('17 of 17 units selected')).to_be_visible()
+    plan.get_by_role('button',name='Show on map').first.click()
+    expect(page.locator('.sm-donor.active')).to_have_count(1)
+    expect(page.locator('.sm-map .leaflet-overlay-pane path')).to_have_count(9)
+    page.get_by_role('button',name='Reserve 17 units',exact=True).click()
+    expect(page.get_by_text('17 units reserved for delivery.',exact=True)).to_be_visible()
     page.close()
 
 
