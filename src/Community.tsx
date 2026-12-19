@@ -1,41 +1,77 @@
 import PlaceSearch from './PlaceSearch';
 import {useState,useEffect,useRef,type FormEvent} from 'react';
 import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
-import {Heart,MapPin,Send,Trophy,Users,PawPrint,Package,Soup,Download,Share2,MessageCircle,Sparkles,X} from 'lucide-react';
+import {ArrowLeft,ArrowUpRight,Award,Check,ChevronRight,Flame,HandHeart,Heart,Lock,MapPin,Send,Trophy,Users,PawPrint,Package,Soup,Download,Share2,MessageCircle,Sparkles,X,Plus,Flag} from 'lucide-react';
 import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput,useApp} from './shared';
 
-import {api,formatTime,message,signOut,uploadMedia,type Allocation,type AssistantReply,type ImpactData,type Need,type Profile as ProfileData} from './api';
+import {api,formatTime,message,safeReturnPath,signOut,uploadMedia,type Allocation,type AssistantReply,type ImpactData,type Need,type Profile as ProfileData,type RewardsData} from './api';
 import {Status,useAction,useAssistantPageContext,useLive,useProfile,useRemote} from './live';
 import {LiveNeedCard,requestTitle} from './live-ui';
 import {stateForCity} from './india-locations';
 import VoiceInput from './VoiceInput';
 import {certificatePdf,createCertificate} from './certificate';
 import {isNgoPage} from './ngo-navigation';
+import './rewards.css';
 
 function Composer({send,label}:{send:(v:string)=>void,label:string}){const [msg,set]=useState('');function submit(e:FormEvent){e.preventDefault();if(msg.trim()){send(msg.trim());set('')}}return <form className="composer" onSubmit={submit}><input aria-label={label} placeholder={label} value={msg} onChange={e=>set(e.target.value)}/><button className="circle" aria-label="Send message" disabled={!msg.trim()}><Send size={18}/></button></form>}
 export function Assistant(){
   const {state}=useLocation();
   const {data:profile}=useProfile();
-  const {signedIn}=useLive();
   const page=typeof state?.page==='string'?state.page:'/ai';
-  return <AssistantConversation key={(signedIn?profile?.id||'signed-in':'guest')+page} page={page} organisation={Boolean(profile?.organisationId)}/>;
+  const organisation=Boolean(profile?.organisationId);
+  const previous=safeReturnPath(page);
+  const back=previous.split(/[?#]/)[0]==='/ai'||(organisation&&!isNgoPage(previous))?organisation?'/ngo':'/home':previous;
+  return <AssistantConversation key={profile?.id} accountId={profile?.id} page={page} organisation={organisation} back={back}/>;
 }
 
 export function AssistantPopup({page,close}:{page:string;close:()=>void}){
   const {data:profile}=useProfile();
   return <aside className="assistant-popup" role="dialog" aria-label="WarmConnect AI" onKeyDown={event=>{if(event.key==='Escape')close()}}>
-    <div className="assistant-popup-header"><Sparkles size={21}/><h2>WarmConnect AI</h2><button className="circle" aria-label="Close assistant" onClick={close}><X size={20}/></button></div>
-    <AssistantConversation page={page} organisation={Boolean(profile?.organisationId)} compact onNavigate={close}/>
+    <AssistantConversation key={profile?.id} accountId={profile?.id} page={page} organisation={Boolean(profile?.organisationId)} compact onNavigate={close}/>
   </aside>;
 }
 
-function AssistantConversation({page,organisation,compact=false,onNavigate}:{page:string;organisation:boolean;compact?:boolean;onNavigate?:()=>void}){
-  const [turns,setTurns]=useState<{question:string;reply?:AssistantReply}[]>([]);
+type AssistantTurn={question:string;reply?:AssistantReply};
+const assistantChatLifetime=60*60*1000;
+
+function readAssistantChat(key:string):AssistantTurn[]{
+  try{
+    const saved=JSON.parse(localStorage.getItem(key)||'null');
+    if(saved&&typeof saved.expiresAt==='number'&&saved.expiresAt>Date.now()&&Array.isArray(saved.turns))return saved.turns;
+    localStorage.removeItem(key);
+  }catch{/* Storage may be unavailable. */}
+  return [];
+}
+
+function AssistantAvatar(){return <span className="assistant-avatar" aria-hidden="true"><Sparkles size={15}/></span>}
+
+function AssistantConversation({page,organisation,accountId,compact=false,back,onNavigate}:{page:string;organisation:boolean;accountId?:string;compact?:boolean;back?:string;onNavigate?:()=>void}){
+  const storageKey=accountId?'warmconnect.assistant.chat.'+accountId:undefined;
+  const [turns,setTurns]=useState<AssistantTurn[]>(()=>storageKey?readAssistantChat(storageKey):[]);
   const [question,setQuestion]=useState('');
+  const [voiceKey,setVoiceKey]=useState(0);
   const action=useAction();
   const {signedIn}=useLive();
   const historyRef=useRef<HTMLDivElement>(null);
+  const inputRef=useRef<HTMLInputElement>(null);
   useEffect(()=>{if(historyRef.current)historyRef.current.scrollTop=historyRef.current.scrollHeight},[turns,action.pending]);
+  useEffect(()=>{
+    if(!storageKey)return;
+    try{
+      if(!turns.length){localStorage.removeItem(storageKey);return}
+      localStorage.setItem(storageKey,JSON.stringify({expiresAt:Date.now()+assistantChatLifetime,turns}));
+    }catch{/* Chat still works when storage is unavailable. */}
+    const timer=window.setTimeout(()=>setTurns([]),assistantChatLifetime);
+    return ()=>window.clearTimeout(timer);
+  },[storageKey,turns]);
+
+  function newChat(){
+    setTurns([]);
+    setQuestion('');
+    setVoiceKey(value=>value+1);
+    action.setError('');
+    inputRef.current?.focus();
+  }
   const linkFor=(reply:AssistantReply)=>({
     request:['/request','Review request draft'],offer:['/donate','Review donation draft'],
     nearby:organisation?['/ngo/requests','Browse requests']:['/nearby?category='+encodeURIComponent(reply.category),'Browse nearby needs'],
@@ -50,37 +86,44 @@ function AssistantConversation({page,organisation,compact=false,onNavigate}:{pag
     const result=await action.run<AssistantReply>('/ai/assistant','POST',{text:value,page,history},false);
     if(result)setTurns(previous=>previous.map((turn,index)=>index===previous.length-1?{...turn,reply:result}:turn));
   }
-  const conversation=<section className={compact?'assistant-popup-body stack':'panel stack'}>
-    {!signedIn&&<CTA to="/signin?next=%2Fai">Sign in to ask about your account</CTA>}
-    <div className="line"><p className="meta">{organisation?'Organisation assistant':'Personal assistant'}</p>
-      {turns.length>0&&<button className="inline" disabled={action.pending} onClick={()=>{setTurns([]);action.setError('')}}>New chat</button>}</div>
-    {!compact&&page!=='/ai'&&<p className="meta">Using context from {page.split('?')[0]}</p>}
-    <div ref={historyRef} role="log" aria-live="polite" className="stack assistant-history">
-    {turns.length===0&&<div className="stack">
+  const Title=compact?'h2':'h1';
+  return <section className="assistant-chat" aria-label="Assistant conversation">
+    <div className="assistant-chat-header">
+      {back&&<Link className="assistant-back" to={back} aria-label="Back"><ArrowLeft size={20}/></Link>}
+      <AssistantAvatar/>
+      <div className="assistant-chat-title"><Title>WarmConnect AI</Title><p>{organisation?'Organisation assistant':'Personal assistant'}</p></div>
+      <button type="button" className="assistant-new-chat" disabled={action.pending} onClick={newChat}><Plus size={16}/>New chat</button>
+      {compact&&<button className="assistant-back" aria-label="Close assistant" onClick={onNavigate}><X size={20}/></button>}
+    </div>
+    <div ref={historyRef} role="log" aria-live="polite" className="assistant-history">
+      <div className="assistant-message"><AssistantAvatar/><div className="bubble assistant-answer">Hi! I'm WarmConnect AI. How can I help you today?</div></div>
+      {!signedIn&&<CTA to="/signin?next=%2Fai">Sign in to ask about your account</CTA>}
+      {turns.length===0&&<div className="assistant-prompts">
       {(organisation?['What stock is available for distribution?','Which requests are assigned to my NGO?','What collections are pending?']:
-        ['How many blankets have I donated this month?','What are my active requests?','What volunteering activities are available?']).map(prompt=><button key={prompt} className="btn secondary" disabled={action.pending} onClick={()=>void ask(prompt)}>{prompt}</button>)}
-    </div>}
+        ['How many blankets have I donated this month?','What are my active requests?','What volunteering activities are available?']).map(prompt=><button key={prompt} className="assistant-prompt" disabled={action.pending} onClick={()=>void ask(prompt)}>{prompt}</button>)}
+      </div>}
       {turns.map((turn,index)=>{
         const reply=turn.reply;
         const suggestedLink=reply&&linkFor(reply);
         const link=suggestedLink&&(!organisation||isNgoPage(suggestedLink[0]))?suggestedLink:undefined;
-        const sources=reply?.sources?.filter(source=>!organisation||isNgoPage(source.path));
-        return <div className="stack" key={index}><div className="bubble out">{turn.question}</div>
-          {reply&&<><div className="bubble assistant-answer">{reply.message}{reply.draft?.questions.map(item=><p key={item}>{item}</p>)}</div>
-          {sources&&sources.length>0&&<div className="assistant-sources"><small>Sources</small>
-            {sources.map(source=><Link key={source.id} className="inline" to={source.path} onClick={onNavigate}>{source.title} ↗</Link>)}</div>}
-          {link&&<Link to={link[0]} state={{assistant:reply,question:turn.question}} className="btn secondary" onClick={onNavigate}>{link[1]}</Link>}</>}
+        return <div className="assistant-turn" key={index}><div className="bubble out">{turn.question}</div>
+          {reply&&<div className="assistant-message"><AssistantAvatar/><div className="assistant-response">
+            <div className="bubble assistant-answer">{reply.message}{reply.draft?.questions.map(item=><p key={item}>{item}</p>)}</div>
+            {link&&<Link to={link[0]} state={{assistant:reply,question:turn.question}} className="assistant-prompt" onClick={onNavigate}>{link[1]}</Link>}
+          </div></div>}
         </div>;
       })}
+      {action.pending&&<div className="assistant-message" role="status"><AssistantAvatar/><div className="bubble assistant-thinking">Looking up your information…</div></div>}
     </div>
-    {action.pending&&<p className="notice" role="status">Looking up your information…</p>}
-    <Status error={action.error}/>
-    <form className="composer" onSubmit={event=>{event.preventDefault();void ask(question.trim())}}>
-      <input autoFocus={compact} aria-label="Ask WarmConnect" placeholder={compact?'Ask WarmConnect…':'Ask about your account or WarmConnect…'} value={question} maxLength={1000} onChange={event=>setQuestion(event.target.value)}/>
-      <button className="circle" aria-label="Send message" disabled={!question.trim()||action.pending}><Send size={18}/></button>
-    </form>
+    <div className="assistant-chat-footer">
+      <Status error={action.error}/>
+      <form className="assistant-composer" onSubmit={event=>{event.preventDefault();void ask(question.trim())}}>
+        <input ref={inputRef} aria-label="Ask WarmConnect" placeholder="Ask WarmConnect…" value={question} maxLength={1000} onChange={event=>setQuestion(event.target.value)}/>
+        <VoiceInput key={voiceKey} iconOnly onText={value=>setQuestion(previous=>[previous.trim(),value].filter(Boolean).join(' ').slice(0,1000))}/>
+        <button className="assistant-send" type="submit" aria-label="Send message" disabled={!question.trim()||action.pending}><Send size={19}/></button>
+      </form>
+    </div>
   </section>;
-  return compact?conversation:<><Heading title="WarmConnect AI"/><div className="split"><div className="art-intro"><Art name="chat"/><h2>How can I help?</h2></div>{conversation}</div></>;
 }
 
 export function VoiceUpdate(){
@@ -240,20 +283,66 @@ export function Impact(){
     </section></>}
   </>;
 }
-type RewardsData={points:number;items:number;blankets:number;badges:string[];name:string;lastDelivery:string|null;certificateAvailable:boolean};
+const rewardBadges=[
+  {name:'First Spark',icon:Flame,description:'Confirm your first donation'},
+  {name:'Paw Protector',icon:PawPrint,description:'Donate animal assistance'},
+  {name:'Helping Hands',icon:HandHeart,description:'Help 3 different requests'},
+  {name:'Blanket Hero',icon:Package,description:'Donate 10 blankets'},
+  {name:'Community Reporter',icon:Flag,description:'Report a case for someone else'},
+  {name:'Meal Sharer',icon:Soup,description:'Donate 5 food items'},
+  {name:'Warmth Champion',icon:Trophy,description:'Donate 25 items'},
+];
+
+function ContributionBreakdown({data}:{data:RewardsData}){
+  return <div className="reward-breakdown">
+    {data.donationsByCategory.length?data.donationsByCategory.map(({category,quantity})=>
+      <div key={category}><span>{category}</span><strong>{quantity.toLocaleString('en-IN')}</strong></div>
+    ):<p>Your confirmed donations will appear here.</p>}
+  </div>;
+}
 
 export function Rewards(){
   const {signedIn}=useLive();
+  const {data:profile}=useProfile();
   const result=useRemote<RewardsData>(signedIn?'/profile/rewards':null);
   const data=result.data;
-  return <><Heading title="My rewards" back="/profile"/><Status {...result}/>
+  const initials=(data?.name||'WarmConnect').trim().split(/\s+/).slice(0,2).map(part=>part[0]?.toUpperCase()).join('');
+  return <div className="rewards-screen"><Heading title="My rewards" back="/profile"/><Status {...result}/>
     {!signedIn&&<CTA to="/signin?next=%2Frewards">Sign in to see your rewards</CTA>}
-    {data&&<div className="split"><div className="reward"><Art name="trophy"/><h2>{data.points} Warmth Points</h2></div>
-      <div className="panel stack"><h2>My badges</h2>{data.badges.length?<ul>{data.badges.map(badge=><li key={badge}>{badge}</li>)}</ul>:<p>Confirm a delivery to earn your first badge.</p>}
-        <h3>Blanket Hero</h3><Progress done={data.blankets} total={10}/><p>{Math.min(10,data.blankets)} of 10 blankets</p>
-        {data.certificateAvailable&&<Row to="/certificate" title="Winter service certificate" detail={data.items+' confirmed items'}/>}
-      </div></div>}
-  </>;
+    {data&&<div className="rewards-page">
+      <div className="rewards-identity">
+        <div className="rewards-avatar">{profile?.photoUrl?<Art name={profile.photoUrl} alt=""/>:initials}</div>
+        <div><h2>{data.name||'WarmConnect member'}</h2><p>{profile?.city||'WarmConnect community'}</p></div>
+        <div className="rewards-points"><Flame size={21}/><span><strong>{data.points.toLocaleString('en-IN')}</strong><small>Warmth Points</small></span></div>
+      </div>
+      <div className="rewards-totals" aria-label="Your contribution totals">
+        {([[data.items,'Items donated',Package],[data.requestsHelped,'Requests helped',HandHeart],[data.casesReported,'Cases reported',Flag]] as const).map(([value,label,Icon])=>
+          <div key={label}><Icon size={19} aria-hidden="true"/><strong>{value.toLocaleString('en-IN')}</strong><span>{label}</span></div>
+        )}
+      </div>
+      <div className="rewards-layout">
+        <section className="rewards-card rewards-badges">
+          <div className="rewards-card-heading"><div><h2>Your badges</h2><p>Milestones from your acts of kindness.</p></div><span className="badge-count">{rewardBadges.filter(badge=>data.badges.includes(badge.name)).length} of {rewardBadges.length}</span></div>
+          <ul className="reward-badge-grid">{rewardBadges.map(({name,icon:Icon,description})=>{
+            const earned=data.badges.includes(name);
+            return <li key={name} className={earned?'reward-badge earned':'reward-badge locked'}>
+              <div className="badge-medallion"><Icon size={27} aria-hidden="true"/><span className="badge-status">{earned?<Check size={13} aria-hidden="true"/>:<Lock size={12} aria-hidden="true"/>}</span></div>
+              <strong>{name}</strong><small>{description}</small><span className="sr-only">{earned?'Earned':'Locked'}</span>
+            </li>;
+          })}</ul>
+          <div className="reward-progress"><span className="reward-progress-icon"><Package size={22}/></span><div><div className="line"><strong>Blanket Hero</strong><small>{Math.min(data.blankets,10)} / 10 blankets</small></div><Progress done={data.blankets} total={10}/><p>{data.blankets>=10?'Milestone reached!':`${10-data.blankets} more blankets to unlock this badge`}</p></div></div>
+        </section>
+        <div className="rewards-sidebar">
+          <section className="rewards-card donation-breakdown"><div className="rewards-card-heading"><div><h2>My contributions</h2><p>Confirmed donations by category</p></div><Package size={20}/></div><ContributionBreakdown data={data}/></section>
+          <section className="rewards-certificate-card">
+            <div className="rewards-certificate-mark"><Award size={32}/></div>
+            <div><h2>Winter service certificate</h2><p>{data.certificateAvailable?'Your personalised record of service and kindness.':'Unlock your certificate after your first confirmed delivery.'}</p></div>
+            {data.certificateAvailable?<Link className="rewards-certificate-link" to="/certificate" aria-label="Winter service certificate">View certificate <ArrowUpRight size={17}/></Link>:<span className="rewards-certificate-locked"><Lock size={15}/> Locked</span>}
+          </section>
+        </div>
+      </div>
+    </div>}
+  </div>;
 }
 
 export function Certificate(){
@@ -264,7 +353,7 @@ export function Certificate(){
   const [preview,setPreview]=useState('');
   useEffect(()=>{
     setPreview(data?.certificateAvailable&&data.name&&data.lastDelivery
-      ?createCertificate(data.name,data.items,new Date(data.lastDelivery).toLocaleDateString()):'');
+      ?createCertificate(data):'');
   },[data]);
   function download(file:File){
     const url=URL.createObjectURL(file);
@@ -284,11 +373,13 @@ export function Certificate(){
     {!signedIn&&<CTA to="/signin?next=%2Fcertificate">Sign in to see your certificate</CTA>}
     {data&&!data.certificateAvailable&&<p className="notice">A service certificate is available after your first confirmed delivery.</p>}
     {data?.certificateAvailable&&!data.name&&<CTA to="/settings">Add your name to your profile</CTA>}
-    {preview&&<div className="split"><Art name={preview} className="cert" alt="WarmConnect winter service certificate"/>
-      <div className="panel stack"><Trophy/><h2>Winter service</h2><p>{data?.items} confirmed winter assistance items</p>
+    {preview&&data&&<div className="certificate-layout"><section className="certificate-preview"><Art name={preview} alt="WarmConnect winter service certificate"/></section>
+      <section className="rewards-card certificate-details"><div className="certificate-earned"><Award size={18}/> Certificate earned</div><h2>Your winter service</h2><p>Presented to <strong>{data.name}</strong> in recognition of your contributions.</p>
+        <dl className="certificate-totals"><div><dt>Items donated</dt><dd>{data.items.toLocaleString('en-IN')}</dd></div><div><dt>Requests helped</dt><dd>{data.requestsHelped.toLocaleString('en-IN')}</dd></div><div><dt>Cases reported</dt><dd>{data.casesReported.toLocaleString('en-IN')}</dd></div></dl>
+        <h3>Confirmed donations</h3><ContributionBreakdown data={data}/>
         <button className="btn" onClick={()=>download(certificatePdf(preview))}><Download size={17}/> Download PDF</button>
         <button className="btn secondary" onClick={()=>void share()}><Share2 size={17}/>Share certificate</button>
-      </div></div>}
+      </section></div>}
   </>;
 }
 export function Profile(){
@@ -312,7 +403,7 @@ export function Profile(){
     <div className="split"><div className="panel stack">
       <div className="person"><Art name={profile?.photoUrl||'profile'} alt="Profile photo"/><div><h2>{profile?.name||'Guest'}</h2><p>{profile?.city||profile?.email||''}</p></div></div>
       {!signedIn&&<CTA to="/signin?next=%2Fprofile">Sign in</CTA>}
-      <Link className="points" to="/rewards"><Heart/> <b>My rewards</b> ?</Link><Row to="/settings" title="Settings"/>
+      <Link className="points" to="/rewards"><Heart/> <b>My rewards</b><ChevronRight size={18}/></Link><Row to="/settings" title="Settings"/>
       {signedIn&&<button className="btn secondary" onClick={()=>{signOut();setDraft(null);syncSession();go('/signin',{replace:true})}}>Logout</button>}
     </div><div className="panel stack">
       {[['My requests','/my-requests'],['My donations','/donations/track'],['My commitments','/commitment']].map(([title,path])=><Row key={path} to={path} title={title}/>)}

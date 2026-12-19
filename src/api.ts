@@ -190,6 +190,18 @@ export type Allocation = {
 
 export type Preferences = {language: string; radius: string; voice: string; nearby: boolean; messages: boolean; rewards: boolean};
 export type Profile = {id: string; name: string; email: string; phone: string; city: string; state?: string; photoUrl?: string; preferences: Partial<Preferences>; saved: string[]; organisationId: string | null};
+export type RewardsData = {
+  points: number;
+  items: number;
+  blankets: number;
+  requestsHelped: number;
+  casesReported: number;
+  donationsByCategory: {category: string; quantity: number}[];
+  badges: string[];
+  name: string;
+  lastDelivery: string | null;
+  certificateAvailable: boolean;
+};
 
 const apiOrigin = (import.meta.env.VITE_WARMCONNECT_API_URL || '/api').replace(/\/$/, '');
 const cognitoDomain = (import.meta.env.VITE_COGNITO_DOMAIN || '').replace(/\/$/, '');

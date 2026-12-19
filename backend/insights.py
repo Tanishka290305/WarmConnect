@@ -117,6 +117,8 @@ def contribution_summary(service):
     for delivery in deliveries:
         quantities[delivery['category']] += delivery['quantity']
     requests = {row['requestId'] for row in deliveries}
+    reported = sum(row.get('reporterId') == subject and row.get('beneficiary') != 'Myself'
+                   for row in service.store.list('request'))
     total = sum(quantities.values())
     badges = []
     if total:
@@ -127,7 +129,16 @@ def contribution_summary(service):
         badges.append('Helping Hands')
     if quantities['Blankets'] >= 10:
         badges.append('Blanket Hero')
+    if reported:
+        badges.append('Community Reporter')
+    if quantities['Food'] >= 5:
+        badges.append('Meal Sharer')
+    if total >= 25:
+        badges.append('Warmth Champion')
     profile = service.profile()
     return {'points': total * 10, 'items': total, 'blankets': quantities['Blankets'], 'badges': badges,
+            'requestsHelped': len(requests), 'casesReported': reported,
+            'donationsByCategory': [{'category': category, 'quantity': quantity}
+                                    for category, quantity in sorted(quantities.items()) if quantity > 0],
             'name': profile['name'], 'lastDelivery': max((row['createdAt'] for row in deliveries), default=None),
             'certificateAvailable': total > 0}
