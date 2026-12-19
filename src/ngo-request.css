@@ -29,7 +29,6 @@
 .ngo-timeline li.done>span{background:var(--ink);border-color:var(--ink);color:white}
 .ngo-timeline li[aria-current=step]>span{background:var(--sun);border-color:var(--ink);color:var(--ink)}
 .ngo-timeline b{display:block;padding-top:4px}.ngo-timeline li:not(.done):not([aria-current]) b{color:var(--muted);font-weight:600}
-.ngo-manage{border-top:1px solid var(--line);padding-top:12px}.ngo-manage>summary{cursor:pointer;font-weight:700}
-.ngo-request-detail .ngo-manage>summary small{display:inline;margin-left:8px;font-weight:400}.ngo-manage>.stack{padding-top:12px}
+.ngo-step-button{display:flex;width:100%;box-sizing:border-box;margin-top:4px}
 .ngo-request-footer .btn{display:flex;width:100%;box-sizing:border-box}
 .ngo-request-detail .ngo-request-hero small{display:flex;align-items:center;gap:5px}.ngo-request-hero small svg{flex:none}

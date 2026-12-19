@@ -5,7 +5,7 @@ import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
 import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
 import {ArrowRight,MapPin,Check,MessageCircle,List,Map as MapIcon,SlidersHorizontal,Package,ArrowUpRight} from 'lucide-react';
 import {BackLink,Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput} from './shared';
-import {api,formatTime,message,uploadMedia,type Allocation,type AssistantReply,type DemandGroup,type Extraction,type Location,type Match,type NearbyOffer,type Need,type Offer,type Opportunity,type Organisation,type RequestInput} from './api';
+import {api,ApiError,formatTime,message,uploadMedia,type Allocation,type AssistantReply,type DemandGroup,type Extraction,type Location,type Match,type NearbyOffer,type Need,type Offer,type Opportunity,type Organisation,type RequestInput} from './api';
 import {Status,useAction,useAssistantPageContext,useCityCenter,useLive,useNearby,useProfile,useRemote} from './live';
 import {blankLocation,formatLocation,helpStatus,LiveNeedCard,localInputTime,LocationFields,NearbyRadiusSelect,noQuantity,requestImage,requestTitle,SaveRequest,toIso,validLocation,type LocationDraft} from './live-ui';
 import {stateForCity} from './india-locations';
@@ -475,14 +475,12 @@ function NgoRequestDetail({need,organisationId}:{need:Need;organisationId:string
   const [params,setParams]=useSearchParams();
   const [itemId,setItemId]=useState(need.items.find(i=>i.outstanding)?.id ?? need.items[0]?.id);
   const [findingMore,setFindingMore]=useState(false);
-  const [details,setDetails]=useState(false);
   const item=need.items.find(i=>i.id===itemId) ?? need.items[0];
   const canMatch=!need.organisationId || need.organisationId===organisationId;
   const showStatus=params.get('view')==='status' || Boolean(item && (item.reserved || item.delivered || !item.outstanding));
   const editing=need.mine && params.get('edit')==='true';
   const matching=item && canMatch && item.outstanding>0 && !noQuantity(item) && (!showStatus || findingMore);
-  const viewDetails=()=>setDetails(true);
-  const closeDetails=()=>{setDetails(false); if(editing)setParams({},{replace:true});};
+  const closeDetails=()=>setParams({},{replace:true});
   return <article className="ngo-request-detail stack">
     <div className="ngo-request-bar"><BackLink to="/ngo/requests" useHistory/><SaveRequest id={need.id} className="save"/></div>
     <div className="ngo-request-hero"><Art name={requestImage(need)} alt=""/><div>
@@ -494,11 +492,11 @@ function NgoRequestDetail({need,organisationId}:{need:Need;organisationId:string
     {item && (noQuantity(item)?<p>{helpStatus(item)} · Quantity unspecified</p>:<div className="ngo-request-counts">
       {[[item.outstanding,'Still needed'],[item.reserved,'Reserved'],[item.delivered,'Delivered']].map(([n,label])=><div key={label}><b>{n}</b><small>{label}</small></div>)}
     </div>)}
-    {matching&&<SmartMatching key={item.id} need={need} item={item} viewDetails={viewDetails} onReserved={()=>{setFindingMore(false);setParams({view:'status'},{replace:true});}}/>}
+    {matching&&<SmartMatching key={item.id} need={need} item={item} onReserved={()=>{setFindingMore(false);setParams({view:'status'},{replace:true});}}/>}
     <NgoRequestStatus requestId={need.id} item={item} matching={Boolean(matching)} canCoordinate={need.mine || need.organisationId===organisationId}
-      buttons={<div className="ngo-request-buttons"><button className="btn secondary" onClick={viewDetails}>View details</button>
+      buttons={<div className="ngo-request-buttons">{canMatch&&!need.organisationId&&!need.fulfilled&&<AcceptRequest requestId={need.id} className="btn secondary"/>}
         {canMatch && item && !noQuantity(item) && item.outstanding>0 && <button className="btn secondary" onClick={()=>setFindingMore(true)}>Find more offers</button>}</div>}/>
-    {(details||editing)&&<OfferSheet title="Request details" close={closeDetails}>
+    {editing&&<OfferSheet title="Request details" close={closeDetails}>
       <p><b>{need.organisationId?'Accepted for coordination':'Awaiting NGO acceptance'}</b></p>
       {canMatch&&!need.organisationId&&!need.fulfilled&&<AcceptRequest requestId={need.id}/>}
       <p>{need.description}</p>
@@ -798,9 +796,9 @@ function CommitmentPanel({allocation}:{allocation:Allocation}){
   </div></div>}</>;
 }
 
-function AcceptRequest({requestId}:{requestId:string}){
+function AcceptRequest({requestId,className='btn'}:{requestId:string;className?:string}){
   const action=useAction();
-  return <><button className="btn" disabled={action.pending} onClick={()=>void action.run('/requests/'+requestId+'/adopt','POST',{})}>Accept request</button>
+  return <><button className={className} disabled={action.pending} onClick={()=>void action.run('/requests/'+requestId+'/adopt','POST',{})}>Accept request</button>
     <Status error={action.error}/></>;
 }
 
@@ -808,99 +806,102 @@ const isCollected=(a:Allocation)=>a.collectionStatus==='collected'||a.collection
 const itemCount=(count:number)=>count+(count===1?' item':' items');
 const total=(list:Allocation[],value:(a:Allocation)=>number)=>list.reduce((sum,a)=>sum+value(a),0);
 
-// The NGO's view of one requested item: what it reserved, what still has to be collected or delivered, and the next step.
+type Step={label:string;done:boolean;hint?:string;note?:string;action?:{label:string;run?:()=>void}};
+type Call=[path:string,body:Record<string,unknown>];
+const offerIds=(list:Allocation[])=>[...new Set(list.map(a=>a.offerId!))];
+const open=(a:Allocation)=>a.reserved-a.pending;
+
+// The NGO's view of one requested item: a timeline of its steps and one button that completes the next step.
 function NgoRequestStatus({requestId,item,matching,buttons,canCoordinate}:{
   requestId:string; item?:Need['items'][number]; matching:boolean; buttons:ReactNode; canCoordinate:boolean;
 }){
+  const {refresh,syncSession}=useLive();
+  const [saving,setSaving]=useState(false);
+  const [error,setError]=useState('');
   const result=useRemote<Allocation[]>('/allocations?requestId='+encodeURIComponent(requestId));
   const allocations=result.data?.filter(a=>(a.coordinator||a.mine) && (!item||a.itemId===item.id)) ?? [];
   const active=allocations.filter(a=>a.status!=='cancelled');
-  const pickups=active.filter(a=>a.offerId && a.collectionStatus && !isCollected(a) && a.reserved>0);
-  const dropOffs=pickups.filter(a=>a.collectionMethod==='drop_off');
-  const dropOff=pickups.length>0 && dropOffs.length===pickups.length;
+  // Donations the NGO collects itself have a collection status; the rest are delivered by their donors.
+  const collections=active.filter(a=>a.offerId && a.collectionStatus);
+  const toArrange=collections.filter(a=>a.reserved>0 && (a.collectionStatus==='listed'||a.collectionStatus==='accepted'));
+  const toCollect=collections.filter(a=>a.reserved>0 && a.collectionStatus==='scheduled');
+  const toReceive=collections.filter(a=>isCollected(a) && a.received<open(a));
+  const awaiting=[...toArrange,...toCollect];
+  const dropOff=collections.length>0 && collections.every(a=>a.collectionMethod==='drop_off');
   const unknown=item?noQuantity(item):false;
   const reserved=total(allocations,a=>a.status==='cancelled'?a.delivered:a.quantity);
+  const arranged=!toArrange.length;
+  const collected=arranged && !toCollect.length && !toReceive.length;
   const handedOver=active.length>0 && active.every(a=>a.pending>0 || a.delivered>=a.quantity);
   const confirmed=active.length>0 && active.every(a=>a.delivered>=a.quantity);
+  const toSubmit=active.filter(a=>a.canSubmit && !a.pending && a.delivered<a.quantity);
+  const toConfirm=active.filter(a=>a.canConfirm);
   const split=([
     [total(active.filter(isCollected),a=>a.quantity),'collected'],
-    [total(pickups.filter(a=>a.collectionMethod!=='drop_off'),a=>a.reserved),'awaiting pickup'],
-    [total(dropOffs,a=>a.reserved),'awaiting drop-off'],
+    [total(awaiting.filter(a=>a.collectionMethod!=='drop_off'),a=>a.reserved),'awaiting pickup'],
+    [total(awaiting.filter(a=>a.collectionMethod==='drop_off'),a=>a.reserved),'awaiting drop-off'],
     [total(active.filter(a=>!a.collectionStatus),a=>a.quantity),'pledged by donors'],
   ] as [number,string][]).filter(([count])=>count>0);
-  const toUpdate=active.some(a=>a.canSubmit||a.canReceive||a.canConfirm);
-  const steps:{label:string;sub?:string;done:boolean}[]=[
+
+  // Runs the backend updates for one step in order, then reloads so the timeline shows the real state.
+  async function send(calls:Call[]){
+    if(saving||!calls.length)return;
+    setSaving(true);setError('');
+    try{
+      for(const [path,body] of calls)await api(path,{method:'PATCH',body,key:crypto.randomUUID()});
+    }catch(failure){
+      if(failure instanceof ApiError&&failure.status===401)syncSession();
+      setError(message(failure));
+    }finally{setSaving(false);refresh();}
+  }
+
+  const steps:Step[]=[
     {label:unknown?(item?.name||'Items')+' requested':itemCount(item?.total??0)+' requested',done:true},
     reserved>0
       ?{label:unknown?'Help offered':itemCount(reserved)+' reserved',done:true,
-        sub:unknown?undefined:split.length===1&&split[0][1]==='collected'?'Already collected by your NGO':split.map(([count,label])=>count+' '+label).join(' · ')}
-      :{label:'Reserve items',sub:'Choose an offer to reserve.',done:false},
-    pickups.length
-      ?{label:dropOff?'Arrange drop-off':'Arrange pickup',done:false,
-        sub:pickups.some(a=>a.collectionStatus!=='scheduled')?'Contact the donor to agree on a time.'
-          :dropOff?'Drop-off scheduled. Mark it received when it arrives.':'Pickup scheduled. Mark it picked up once collected.'}
-      :{label:'Coordinate delivery',done:handedOver,
-        sub:handedOver?undefined:toUpdate?'Confirm a time and place with the reporter, then update the delivery under Manage donations.':'Confirm a time and place with the reporter.'},
-    {label:'Delivery confirmed',done:confirmed,
-      sub:confirmed?'All reserved items delivered.':handedOver?(active.some(a=>a.canConfirm)?'Review and confirm it under Manage donations.':'Waiting for the reporter to confirm.'):undefined},
+        note:unknown?undefined:split.length===1&&split[0][1]==='collected'?'Collected by your NGO':split.map(([count,label])=>count+' '+label).join(' · ')}
+      :{label:'Reserve items',hint:'Choose an offer to reserve.',done:false},
+    ...(collections.length?[
+      {label:dropOff?'Drop-off arranged':'Pickup arranged',done:arranged,hint:'Contact the donor to agree on a time.',
+        action:{label:dropOff?'Mark drop-off arranged':'Mark pickup arranged',
+          run:()=>void send(offerIds(toArrange).map(id=>['/offers/'+id,{status:'scheduled'}]))}},
+      {label:dropOff?'Drop-off received':'Picked up',done:collected,
+        hint:dropOff?'Mark it received when the donor drops it off.':'Mark it picked up once you have collected it.',
+        action:{label:dropOff?'Mark as received':'Mark as picked up',run:()=>void send([
+          ...offerIds(toCollect).map((id):Call=>['/offers/'+id,{status:'collected'}]),
+          ...[...toCollect,...toReceive].map((a):Call=>['/allocations/'+a.id,{action:'receive',quantity:open(a)-a.received}])])}},
+    ] as Step[]:[]),
+    {label:'Delivered to reporter',done:handedOver,hint:'Agree a time and place with the reporter, then mark it delivered.',
+      action:{label:'Mark as delivered',run:toSubmit.length?()=>void send(toSubmit.map(a=>['/allocations/'+a.id,
+        {action:'submit',quantity:a.collectionStatus?Math.min(a.received,open(a)):open(a)}])):undefined}},
+    {label:'Delivery confirmed',done:confirmed,note:'All reserved items delivered.',
+      hint:toConfirm.length?'Check the delivery, then confirm it.':'Waiting for the reporter to confirm they received it.',
+      action:toConfirm.length?{label:'Confirm delivery',run:()=>void send(toConfirm.map(a=>['/allocations/'+a.id,{action:'confirm'}]))}
+        :{label:'Waiting for reporter to confirm'}},
   ];
   const current=steps.findIndex(step=>!step.done);
+  const next=current<0?undefined:steps[current].action;
   const coordination='/requests/'+requestId+'/coordination';
   const show=allocations.length>0;
   return <>
     <Status loading={result.loading&&!result.data} error={result.error}/>
     {show&&<section className="ngo-status" aria-label="Delivery status">
       <h2>Delivery status</h2>
-      <ol className="ngo-timeline">{steps.map((step,i)=><li key={step.label} className={step.done?'done':''} aria-current={i===current?'step':undefined}>
-        <span aria-hidden="true">{step.done?<Check size={15} strokeWidth={3}/>:i+1}</span>
-        <div><b>{step.label}</b>{step.sub&&<small>{step.sub}</small>}</div></li>)}</ol>
-      <details className="ngo-manage">
-        <summary>Manage donations<small>{toUpdate?'Update delivery':allocations.length===1?'1 donation':allocations.length+' donations'}</small></summary>
-        <div className="stack">
-          {allocations.map(a=>allocations.length===1?<AssignmentTimeline key={a.id} allocation={a}/>:
-            <details key={a.id}><summary>{noQuantity(a.item)?a.item?.name:a.quantity+' × '+(a.item?.name||'items')} · {a.status==='cancelled'?'Cancelled':a.collectionStatus || a.status}</summary>
-              <AssignmentTimeline allocation={a}/></details>)}
-          {canCoordinate&&<Link className="inline" to={coordination}>Coordination details</Link>}
-        </div>
-      </details>
+      <ol className="ngo-timeline">{steps.map((step,i)=>{
+        const sub=step.done?step.note:i===current?step.hint:undefined;
+        return <li key={step.label} className={step.done?'done':''} aria-current={i===current?'step':undefined}>
+          <span aria-hidden="true">{step.done?<Check size={15} strokeWidth={3}/>:i+1}</span>
+          <div><b>{step.label}</b>{sub&&<small>{sub}</small>}</div></li>;})}</ol>
+      {next&&<button className="btn ngo-step-button" disabled={saving||!next.run} onClick={next.run}>{saving?'Saving…':next.label}</button>}
+      <Status error={error}/>
     </section>}
     {!matching&&buttons}
-    {!matching&&show&&canCoordinate&&(pickups.length>0||!confirmed)&&<div className="ngo-request-footer">
-      {pickups.length
-        ?<Link className="btn" to={'/pickup?offer='+encodeURIComponent(pickups[0].offerId!)}>{pickups[0].collectionMethod==='drop_off'?'Arrange drop-off':'Arrange pickup'}<ArrowRight size={18}/></Link>
-        :<Link className="btn" to={coordination}>Coordinate delivery<ArrowRight size={18}/></Link>}
+    {!matching&&show&&canCoordinate&&!confirmed&&<div className="ngo-request-footer">
+      {awaiting.length
+        ?<Link className="btn secondary" to={'/pickup?offer='+encodeURIComponent(awaiting[0].offerId!)}>{awaiting[0].collectionMethod==='drop_off'?'Drop-off details':'Pickup details'}<ArrowRight size={18}/></Link>
+        :<Link className="btn secondary" to={coordination}>Contact reporter<ArrowRight size={18}/></Link>}
     </div>}
   </>;
-}
-
-function AssignmentTimeline({allocation:a}:{allocation:Allocation}){
-  const action=useAction();
-  const collection=a.collectionStatus;
-  const dropOff=a.collectionMethod==='drop_off';
-  const scheduled=collection==='scheduled';
-  const collected=collection==='collected'||collection==='delivered';
-  const cancelled=a.status==='cancelled';
-  const steps=[
-    {label:'Supplies reserved',done:true},
-    ...(collection?[{label:dropOff?'Drop-off arranged':'Pickup arranged',done:scheduled||collected},
-      {label:dropOff?'Drop-off received':'Picked up',done:collected}]:[]),
-    {label:'Delivery submitted',done:a.pending>0||a.delivered===a.quantity},
-    {label:'Delivery confirmed',done:a.delivered===a.quantity},
-  ];
-  const next=steps.findIndex(step=>!step.done);
-  return <article className="stack assignment-tracker">
-    <h3>{noQuantity(a.item)?a.item?.name:a.quantity+' '+(a.item?.name||'items')}</h3>
-    <ol aria-label="Assignment timeline">{steps.map((step,i)=><li key={step.label}
-      aria-current={!cancelled&&i===next?'step':undefined} className={step.done?'complete':''}>
-      <span aria-hidden="true">{step.done?'✓':i+1}</span>{step.label}</li>)}</ol>
-    {cancelled&&<p>Remaining pledge cancelled · {a.delivered} delivered.</p>}
-    {!cancelled&&collection&&!collected&&a.coordinator&&a.offerId&&
-      <button className="btn" disabled={action.pending} onClick={()=>void action.run('/offers/'+a.offerId,'PATCH',{status:scheduled?'collected':'scheduled'})}>
-        {scheduled?(dropOff?'Mark drop-off received':'Mark picked up'):(dropOff?'Arrange drop-off':'Arrange pickup')}</button>}
-    {collection&&a.offerId&&<Link className="inline" to={'/pickup?offer='+a.offerId}>Collection details</Link>}
-    <Status error={action.error}/>
-    {!cancelled&&<ContributionActions allocation={a}/>}
-  </article>;
 }
 
 function ContributionActions({allocation}:{allocation:Allocation}){

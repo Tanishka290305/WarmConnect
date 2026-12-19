@@ -102,8 +102,8 @@ function pickups(plan:Choice[]) {
 }
 const Tick = ({on}:{on:boolean}) => <span className="ngo-tick" aria-hidden="true">{on && <Check size={15} strokeWidth={3}/>}</span>;
 
-export default function SmartMatching({need,item,viewDetails,onReserved}:{
-  need:Need; item:Item; viewDetails:()=>void; onReserved:()=>void;
+export default function SmartMatching({need,item,onReserved}:{
+  need:Need; item:Item; onReserved:()=>void;
 }) {
   const [opened,setOpened] = useState(false);
   const [savedSearch,setSavedSearch] = useState(initialSearch);
@@ -161,8 +161,7 @@ export default function SmartMatching({need,item,viewDetails,onReserved}:{
         {!opened && result && !valid && <p>{selected?'Choose an available offer to continue.':offers.length?'Choose an offer to review its location.':'No suitable donations found with these filters.'}</p>}
       </div>
     </section>
-    <div className="ngo-request-buttons"><button className="btn secondary" onClick={viewDetails}>View details</button>
-      <button className="btn secondary" disabled={action.pending} onClick={openOffers}>{valid?'Change offer':'Choose an offer'}</button></div>
+    <div className="ngo-request-buttons"><button className="btn secondary" disabled={action.pending} onClick={openOffers}>{valid?'Change offer':'Choose an offer'}</button></div>
     <Status error={action.error}/>
     {!opened && valid && <div className="ngo-reserve"><small>{grouped || !left ? covers : <><b>{items(left)}</b> still needed after reserving</>}</small>
       <button className="btn" disabled={action.pending || !amount} onClick={()=>void reserve()}>{action.pending?'Reserving…':'Reserve '+amount+(amount===1?' item':' items')}</button></div>}
