@@ -4,20 +4,24 @@ import {Gift,ClipboardList,UserRound,MessageCircle,Sparkles,Layers,Heart} from '
 export const ngoNav=[
   ['Donations','/ngo',Gift],
   ['Requests','/ngo/requests',ClipboardList],
-  ['Profile','/profile',UserRound],
-  ['Chats','/chats',MessageCircle],
-  ['AI Assistant','/ai',Sparkles],
   ['Grouped Demand','/ngo/grouped-demand',Layers],
   ['Community Impact','/impact',Heart],
+] as const;
+
+export const ngoMobileNav=[
+  ...ngoNav,
+  ['Assistant','/ai',Sparkles],
+  ['Chats','/chats',MessageCircle],
+  ['Profile','/profile',UserRound],
 ] as const;
 
 const ngoDetailRoutes=[
   '/pickup','/distribution','/request','/review','/requests/:id',
   '/requests/:id/coordination','/pledge/:id','/commitment','/my-requests',
-  '/confirm','/chats/:who','/ai/update',
+  '/confirm','/chats/:who','/ai/update','/notifications',
 ];
 
 export function isNgoPage(path:string){
   const pathname=path.split(/[?#]/)[0];
-  return [...ngoNav.map(([,route])=>route),...ngoDetailRoutes].some(route=>matchPath(route,pathname));
+  return [...ngoMobileNav.map(([,route])=>route),...ngoDetailRoutes].some(route=>matchPath(route,pathname));
 }

@@ -1,0 +1,108 @@
+import unittest
+
+from backend.domain import Problem, record
+from backend.http import routes
+from backend.service import Community
+
+
+class MemoryStore:
+    def __init__(self, rows):
+        self.rows = {row['key']: row for row in rows}
+
+    def get(self, key):
+        return self.rows.get(key)
+
+    def list(self, kind):
+        return (row for row in self.rows.values() if row['kind'] == kind)
+
+    def write(self, changes, checks=()):
+        for row, previous in changes:
+            self.rows[row['key']] = {**row, 'revision': (previous or {}).get('revision', 0) + 1}
+
+
+class DonationChatTests(unittest.TestCase):
+    def setUp(self):
+        details = {'name': 'Blankets', 'category': 'Blankets', 'total': 3, 'available': 3,
+                   'donorId': 'donor', 'status': 'collected', 'delivery': 'pickup',
+                   'location': {'area': 'City centre', 'city': 'Jaipur', 'latitude': 26.9, 'longitude': 75.8},
+                   'contact': 'donor@example.invalid', 'instructions': 'Clean blankets'}
+        self.store = MemoryStore([
+            record('offer', id='assigned', organisationId='org-a', **details),
+            record('offer', id='unassigned', organisationId=None, **details),
+            record('membership', id='coordinator', organisationId='org-a'),
+            record('membership', id='other-coordinator', organisationId='org-b'),
+            record('organisation', id='org-a', name='Jaipur Aid'),
+            record('profile', id='donor', name='Anita Sharma', email='donor@example.invalid'),
+            record('profile', id='coordinator', name='Dev Kapoor'),
+            record('profile', id='reporter', name='Riya Singh'),
+        ])
+        self.path = '/conversations/offer-assigned'
+
+    def call(self, user, method, path, data=None, token='test-token'):
+        service = Community(self.store, {'sub': user})
+        return routes(method, path, {}, service, data or {}, token)[1]
+
+    def test_assigned_donation_chat_round_trip(self):
+        thread = self.call('coordinator', 'GET', self.path)
+        self.assertEqual((thread['offerId'], thread['messages'], thread['canSend']), ('assigned', [], True))
+        self.assertEqual((thread['title'], thread['topic']), ('Anita Sharma', 'Donation: Blankets'))
+        self.assertEqual(self.call('coordinator', 'GET', '/conversations')[0]['title'], 'Anita Sharma')
+        message = {'text': 'Ready for distribution'}
+        self.call('coordinator', 'POST', self.path, message)
+        self.call('coordinator', 'POST', self.path, message)
+        thread = self.call('donor', 'GET', self.path)
+        self.assertEqual(len(thread['messages']), 1)
+        self.assertFalse(thread['messages'][0]['mine'])
+        self.assertEqual(thread['messages'][0]['senderName'], 'Dev Kapoor')
+        self.assertEqual(thread['title'], 'Jaipur Aid')
+        summary = self.call('donor', 'GET', '/conversations')[0]
+        self.assertEqual((summary['title'], summary['topic']), ('Jaipur Aid', 'Donation: Blankets'))
+        self.assertTrue(summary['unread'])
+        self.call('donor', 'POST', self.path + '/read')
+        self.assertFalse(self.call('donor', 'GET', '/conversations')[0]['unread'])
+        self.call('donor', 'POST', self.path, {'text': 'Thank you'})
+        self.assertEqual(self.call('coordinator', 'GET', self.path)['messages'][-1]['text'], 'Thank you')
+        offer = self.call('coordinator', 'GET', '/offers/assigned')
+        self.assertEqual(offer['contact'], 'donor@example.invalid')
+        self.assertNotIn('lastMessage', offer)
+        self.assertNotIn('lastSender', offer)
+
+    def test_allocation_conversations_identify_people_and_coordinator(self):
+        location = {'area': 'City centre', 'city': 'Jaipur', 'latitude': 26.9, 'longitude': 75.8}
+        rows = [record('request', id='need', reporterId='reporter', organisationId='org-a', location=location),
+                record('item', id='food', requestId='need', name='Food', category='Food', total=2, delivered=0, outstanding=1),
+                record('allocation', id='pledge', requestId='need', itemId='food', donorId='donor',
+                       offerId=None, organisationId=None, reserved=1, pending=0, received=0, status='reserved')]
+        self.store.write([(row, None) for row in rows])
+        path = '/conversations/pledge'
+        for user, title in [('donor', 'Riya Singh · Jaipur Aid'), ('reporter', 'Anita Sharma · Jaipur Aid'),
+                            ('coordinator', 'Anita Sharma · Riya Singh')]:
+            thread = self.call(user, 'GET', path)
+            self.assertEqual((thread['title'], thread['topic']), (title, 'Contribution: Food'))
+            summary = next(row for row in self.call(user, 'GET', '/conversations') if row['id'] == 'pledge')
+            self.assertEqual((summary['title'], summary['topic']), (title, 'Contribution: Food'))
+        self.call('reporter', 'POST', path, {'text': 'Thank you for helping'})
+        message = self.call('donor', 'GET', path)['messages'][0]
+        self.assertEqual(message['senderName'], 'Riya Singh')
+        self.assertNotIn('sender', message)
+        self.store.rows['request#need']['organisationId'] = None
+        self.assertEqual(self.call('donor', 'GET', path)['title'], 'Riya Singh')
+        self.assertEqual(self.call('reporter', 'GET', path)['title'], 'Anita Sharma')
+
+    def test_unnamed_donor_uses_role(self):
+        del self.store.rows['profile#donor']
+        thread = self.call('coordinator', 'GET', self.path)
+        self.assertEqual(thread['title'], 'Donor')
+        self.assertEqual(thread['topic'], 'Donation: Blankets')
+
+    def test_chat_requires_donor_or_assigned_organisation(self):
+        for user in ('stranger', 'other-coordinator'):
+            self.assertEqual(self.call(user, 'GET', '/conversations'), [])
+            for method, suffix in (('GET', ''), ('POST', ''), ('POST', '/read')):
+                with self.assertRaises(Problem) as error:
+                    self.call(user, method, self.path + suffix, {'text': 'Private donation'})
+                self.assertEqual(error.exception.status, 404)
+        for user in ('donor', 'coordinator'):
+            with self.assertRaises(Problem) as error:
+                self.call(user, 'GET', '/conversations/offer-unassigned')
+            self.assertEqual(error.exception.status, 404)

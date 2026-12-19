@@ -10,11 +10,11 @@ import {LiveProvider,Status,useCityCenter,useLive,useNearby,useProfile,useRemote
 import {browsingCity} from './places';
 import {LiveNeedCard,NearbyRadiusSelect} from './live-ui';
 import {CreateOpportunity,Opportunities,OpportunityDetails} from './Activities';
-import {ngoNav,isNgoPage} from './ngo-navigation';
+import {ngoNav,ngoMobileNav,isNgoPage} from './ngo-navigation';
 
 const nav=[['Home','/home',Home],['Nearby','/nearby',Compass],['Assistant','/ai',Sparkles],['Chats','/chats',MessageCircle],['Profile','/profile',UserRound]] as const;
 const actions=[['Request help','For yourself or someone else','blanket','/request'],['Offer help','Give winter essentials','offer','/offer']];
-function Header({ngo,page}:{ngo:boolean;page:string}){
+function Header({ngo}:{ngo:boolean}){
   const {pathname}=useLocation();
   const {data:profile}=useProfile();
   const {signedIn,syncSession,setDraft}=useLive();
@@ -23,15 +23,15 @@ function Header({ngo,page}:{ngo:boolean;page:string}){
   useEffect(()=>setMenu(false),[pathname]);
   const links=[['Nearby requests','/nearby'],['Community impact','/impact']];
   return <><header className={ngo?'ngo-header':undefined}><div className="bar"><Brand to={ngo?'/ngo':'/'}/>
-    <nav className="topnav" aria-label="Main navigation">{ngo?ngoNav.map(([label,path])=><NavLink key={path} to={path} end={path==='/ngo'} state={path==='/ai'?{page}:undefined}>{label}</NavLink>):<><NavLink to="/home">Home</NavLink>{links.map(([label,path])=><NavLink key={path} to={path}>{label}</NavLink>)}</>}</nav>
+    <nav className="topnav" aria-label="Main navigation">{ngo?ngoNav.map(([label,path])=><NavLink key={path} to={path} end={path==='/ngo'}>{label}</NavLink>):<><NavLink to="/home">Home</NavLink>{links.map(([label,path])=><NavLink key={path} to={path}>{label}</NavLink>)}</>}</nav>
     <div className="bar-tools">
-      {!ngo&&<><Link aria-label="Chats" title="Chats" className="circle header-chats" to="/chats"><MessageCircle size={18}/></Link>
+      <Link aria-label="Chats" title="Chats" className="circle header-chats" to="/chats"><MessageCircle size={18}/></Link>
       <Link aria-label="Notifications" className="circle" to="/notifications"><Bell size={18}/></Link>
-      <Link className="avatar" to="/profile" aria-label="Profile"><Art name={profile?.photoUrl||'profile'} alt="Profile photo"/></Link></>}
+      <Link className="avatar" to="/profile" aria-label="Profile"><Art name={profile?.photoUrl||'profile'} alt="Profile photo"/></Link>
       {signedIn&&<button className="inline logout" aria-label="Logout" onClick={()=>{signOut();setDraft(null);syncSession();go('/signin',{replace:true})}}><LogOut size={17}/><span>Logout</span></button>}
       <button className="hamb" aria-label="Toggle navigation" aria-expanded={menu} onClick={()=>setMenu(!menu)}>{menu?<X/>:<Menu/>}</button>
     </div>
-  </div></header>{menu&&<nav className="dropdown" aria-label="Menu navigation">{(ngo?ngoNav:[...links,['Settings','/settings']]).map(([label,path])=><Link key={path} to={path} state={path==='/ai'?{page}:undefined}>{label}<ArrowUpRight size={16}/></Link>)}</nav>}</>;
+  </div></header>{menu&&<nav className="dropdown" aria-label="Menu navigation">{(ngo?ngoNav:[...links,['Settings','/settings']]).map(([label,path])=><Link key={path} to={path}>{label}<ArrowUpRight size={16}/></Link>)}</nav>}</>;
 }
 function Dashboard({intro=false}:{intro?:boolean}){const {data:profile,loading}=useProfile();const {signedIn}=useLive();const city=browsingCity(profile,signedIn);const [radius,setRadius]=useState<number>();const center=useCityCenter(city,radius!==undefined);const nearby=useNearby(city,radius,center?.point);const impact=useRemote<ImpactData>('/impact');return <><section className="hero"><div className="hero-copy"><span className="kicker"><i/> COMMUNITY WINTER DRIVE <span>/</span> INDIA</span><h1>Share warmth<span className="dot">.</span><br/><em>Spread kindness.</em></h1><p>Find help or lend a hand to people and animals in your neighbourhood this winter.</p><div className="hero-links"><Link className="btn" to={intro?'/signin':'/offer'}>{intro?'Get started':'Offer help'}<ArrowRight size={18}/></Link><Link className="inline" to="/nearby">Explore nearby <ArrowUpRight size={15}/></Link></div></div><figure className="hero-scene"><div className="scene-sun"/><Art name="scene" alt="Neighbours sharing blankets in front of Jaipur’s Hawa Mahal"/><figcaption><span><MapPin size={13}/> JAIPUR, INDIA</span><Heart size={15}/></figcaption></figure></section><section className="ways"><div className="section-title"><h2>Ways to help</h2><Sun size={22}/></div><div className="actions">{actions.map(([title,sub,img,path])=><Link key={title} to={path}><Art name={img}/><span><b>{title}</b><small>{sub}</small></span><ArrowUpRight size={16}/></Link>)}</div></section><section><div className="section-title"><div><span className="kicker"><i/> {city||'IN YOUR AREA'}</span><h2>Nearby requests</h2></div><div className="nearby-tools">{city&&<NearbyRadiusSelect value={radius} set={setRadius}/>}<Link className="inline" to={radius===undefined?'/nearby':'/nearby?radius='+radius}>View all <ArrowRight size={16}/></Link></div></div><Status loading={nearby.loading||Boolean(city&&radius!==undefined&&!center)} error={nearby.error||(radius!==undefined?center?.error:undefined)}/>{!loading&&!city&&<Link className="inline" to="/nearby">Choose your city to see requests</Link>}{nearby.data?.length===0&&<p>No requests in {city} yet.</p>}<div className="near-grid">{nearby.data?.slice(0,2).map(need=><LiveNeedCard key={need.id} need={need}/>)}<aside className="impact-card"><Sun size={32}/><span className="kicker">COMMUNITY IMPACT</span><strong>{impact.data?.peopleHelped.toLocaleString() ?? "?"}</strong><p>people helped this winter</p><Link to="/impact">See community impact <ArrowUpRight size={15}/></Link></aside></div></section></>}
 function Signin(){
@@ -86,7 +86,7 @@ function Site(){const {pathname,search,state}=useLocation();const {assistantPage
   const legacyTab=pathname==='/ngo'?new URLSearchParams(search).get('tab'):null;
   if(ngo&&legacyTab==='Requests')return <Navigate to="/ngo/requests" replace/>;
   if(ngo&&legacyTab?.toLowerCase()==='grouped demand')return <Navigate to="/ngo/grouped-demand" replace/>;
-  return <><Header ngo={ngo} page={page}/><main className="wrap"><Routes>
+  return <><Header ngo={ngo}/><main className="wrap"><Routes>
 <Route path="/" element={<Dashboard intro/>}/><Route path="/home" element={<Dashboard/>}/><Route path="/signin" element={<Signin/>}/><Route path="/signin/callback" element={<AuthCallback/>}/>
 <Route path="/request" element={<RequestForm/>}/><Route path="/report" element={<Navigate to="/request" replace/>}/><Route path="/review" element={<Review/>}/>
 <Route path="/nearby" element={<Discover/>}/><Route path="/map" element={<Discover map/>}/><Route path="/requests/:id" element={<Detail/>}/><Route path="/requests/:id/coordination" element={<Coordination/>}/>
@@ -98,7 +98,7 @@ function Site(){const {pathname,search,state}=useLocation();const {assistantPage
 <Route path="/impact" element={<Impact/>}/><Route path="/rewards" element={<Rewards/>}/><Route path="/certificate" element={<Certificate/>}/>
 <Route path="/opportunities" element={<Opportunities/>}/><Route path="/opportunities/:id" element={<OpportunityDetails/>}/>
 <Route path="/profile" element={<Profile/>}/><Route path="/notifications" element={<Notifications/>}/><Route path="/settings" element={<Settings/>}/>
-<Route path="*" element={<Navigate to="/" replace/>}/></Routes></main><footer className={ngo?'ngo-footer':undefined}><Brand to={ngo?'/ngo':'/'}/><span>Community preview · Jaipur</span></footer>{!ngo&&<NavLink className="assistant-fab" to="/ai" state={{page}} aria-label="AI assistant" title="AI assistant"><Sparkles size={28}/></NavLink>}<nav className={'mobile-nav'+(ngo?' ngo-mobile-nav':'')} aria-label="Mobile navigation">{(ngo?ngoNav:nav).map(([title,path,Icon])=><NavLink key={path} to={path} end={path==='/ngo'} state={path==='/ai'?{page}:undefined}><Icon size={20}/>{title}</NavLink>)}</nav></>}
+<Route path="*" element={<Navigate to="/" replace/>}/></Routes></main><footer className={ngo?'ngo-footer':undefined}><Brand to={ngo?'/ngo':'/'}/><span>Community preview · Jaipur</span></footer><NavLink className="assistant-fab" to="/ai" state={{page}} aria-label="AI assistant" title="AI assistant"><Sparkles size={28}/></NavLink><nav className={'mobile-nav'+(ngo?' ngo-mobile-nav':'')} aria-label="Mobile navigation">{(ngo?ngoMobileNav:nav).map(([title,path,Icon])=><NavLink key={path} to={path} end={path==='/ngo'} state={path==='/ai'?{page}:undefined}><Icon size={20}/>{title}</NavLink>)}</nav></>}
 export default function App(){
   const [msg,notify]=useState('');
   useEffect(()=>{

@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
-import {ArrowRight,MapPin,Check,Package,Clock} from 'lucide-react';
+import {ArrowRight,MapPin,Check,Package,Clock,MessageCircle} from 'lucide-react';
 import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput} from './shared';
 import {formatTime,message,uploadMedia,type Allocation,type AssistantReply,type DemandGroup,type Location,type Match,type NearbyOffer,type Need,type Offer,type Opportunity,type Organisation,type RequestInput,type Resource} from './api';
 import {Status,useAction,useAssistantPageContext,useCityCenter,useLive,useNearby,useProfile,useRemote} from './live';
@@ -91,6 +91,14 @@ function OptionalRequestFields({value,set}:{value:OptionalRequestDetails;set:(va
 export function RequestForm(){
   const {draft,setDraft}=useLive();
   const {data:profile}=useProfile();
+  const organisation=profile?.organisationId;
+  const organisations=useRemote<Organisation[]>(organisation?'/organisations':null);
+  const registered=organisations.data?.find(row=>row.id===organisation);
+  const organisationCity=profile?.city?.trim()||registered?.location?.city||registered?.city||'';
+  const registeredLocation=registered?.location&&registered.location.city.toLowerCase()===organisationCity.toLowerCase()?registered.location:undefined;
+  const organisationState=profile?.state||registeredLocation?.state||stateForCity(organisationCity);
+  const cityQuery=[organisationCity,organisationState].filter(Boolean).join(', ');
+  const organisationCenter=useCityCenter(cityQuery,Boolean(organisation&&organisationCity&&!registeredLocation&&!organisations.loading&&!organisations.error));
   const go=useNavigate();
   const [params]=useSearchParams();
   const {state}=useLocation();
@@ -122,8 +130,19 @@ export function RequestForm(){
       if(items.some(item=>!item.category))throw new Error('Choose what you need for each item.');
       if(items.some(item=>!Number.isInteger(item.quantity)||item.quantity<1||item.quantity>10000))throw new Error('Enter a whole-number quantity from 1 to 10,000 for each item.');
       let location:Location;
-      try{location=validLocation(loc)}catch(failure){setAddressOpen(true);throw failure}
-      const body:RequestInput={beneficiary:who,items:items.map(item=>({...item,name:item.category})),description:desc,urgent:urg,
+      if(organisation){
+        if(organisations.error)throw new Error(organisations.error);
+        if(!organisationCity)throw new Error('Add your organisation’s city in your profile before publishing a request.');
+        if(registeredLocation){
+          location={...registeredLocation,state:organisationState};
+        }else{
+          if(!organisationCenter?.point)throw new Error('Could not find your organisation’s saved city. Check your profile and try again.');
+          location={...organisationCenter.point,area:organisationCity,city:organisationCity,state:organisationState};
+        }
+      }else{
+        try{location=validLocation(loc)}catch(failure){setAddressOpen(true);throw failure}
+      }
+      const body:RequestInput={beneficiary:organisation?'Organisation or community':who,items:items.map(item=>({...item,name:item.category})),description:desc,urgent:urg,
         location,contact:contact.trim(),...checkedOptionalDetails(optional)};
       if(!extraction.requireSignIn())return;
       setDraft(body);
@@ -137,19 +156,20 @@ export function RequestForm(){
     const result=await extraction.run<Extraction>('/ai/extract','POST',{text:desc,mode:'request'},false);
     if(!result)return;
     const beneficiary=requestBeneficiary(result.beneficiary);
-    if(beneficiary)setWho(beneficiary);
-    if(result.locationHint)setLoc(current=>current.address?current:{...current,address:result.locationHint!});
+    if(!organisation&&beneficiary)setWho(beneficiary);
+    if(!organisation&&result.locationHint)setLoc(current=>current.address?current:{...current,address:result.locationHint!});
     if(result.items.length)setItems(requestItems(result.items));
   }
 
-  return <><Heading title="Request help" sub="Get help for yourself, someone else, an animal, or an organisation."/>
+  const locationLoading=Boolean(organisation&&(organisations.loading||(!organisations.error&&organisationCity&&!registeredLocation&&!organisationCenter)));
+  return <><Heading title="Request help" sub={organisation?'Publish a need for your organisation.':'Get help for yourself, someone else, an animal, or an organisation.'} back={organisation?'/ngo/requests':undefined}/>
     <div className="split"><PhotoPanel image={photo||undefined} title="Winter essentials" photoUpload={{photo,set:setPhoto,compactChange:true}}/><section className="panel stack">
-      <h3>Who needs help?</h3>
+      {!organisation&&<><h3>Who needs help?</h3>
       <div className="choices request-categories" role="group" aria-label="Who needs help?">
         {beneficiaryTypes.map(({value,label})=><button key={value} type="button" aria-pressed={who===value} className={who===value?'chosen':''} onClick={()=>setWho(value)}>{label}</button>)}
-      </div>
+      </div></>}
       <div className="request-description">
-        <label>Describe the need<textarea maxLength={2000} value={desc} placeholder="What would help, and where?" onChange={e=>setDesc(e.target.value)}/></label>
+        <label>Describe the need<textarea maxLength={2000} value={desc} placeholder={organisation?'What would help your organisation?':'What would help, and where?'} onChange={e=>setDesc(e.target.value)}/></label>
         <VoiceInput iconOnly onText={value=>setDesc(value.slice(0,2000))}/>
       </div>
       <button className="btn secondary" disabled={!desc.trim()||extraction.pending} onClick={()=>void extract()}>{extraction.pending?'Filling automatically…':'Fill it automatically with AI'}</button>
@@ -165,13 +185,13 @@ export function RequestForm(){
       <label>Contact phone number (required)<input type="tel" autoComplete="tel" required maxLength={40} placeholder="Phone number" value={contact} onChange={e=>setContact(e.target.value)}/></label>
       <small>Signed-in users can see this number in your request details.</small>
       <label className="check"><input type="checkbox" checked={urg} onChange={e=>setUrg(e.target.checked)}/> Urgent request</label>
-      <details className="optional-details" open={addressOpen} onToggle={event=>setAddressOpen(event.currentTarget.open)}>
+      {!organisation&&<details className="optional-details" open={addressOpen} onToggle={event=>setAddressOpen(event.currentTarget.open)}>
         <summary>Address (required)</summary>
         <div className="stack"><LocationFields value={loc} set={setLoc}/></div>
-      </details>
+      </details>}
       <OptionalRequestFields value={optional} set={setOptional}/>
       {items.some(item=>['Medical assistance','Animal assistance'].includes(item.category))&&<p className="notice">Seek appropriate professional care for medical needs or injured animals.</p>}
-      <Status error={error}/><button className="btn" onClick={review}>Review request<ArrowRight size={17}/></button>
+      <Status loading={locationLoading} error={error}/><button className="btn" disabled={locationLoading} onClick={review}>Review request<ArrowRight size={17}/></button>
     </section></div></>;
 }
 
@@ -512,6 +532,7 @@ export function Track(){
     {d&&<div className="split"><PhotoPanel image={photo.data?.url||'pickup'} title={d.total+' '+d.name.toLowerCase()} sub={[d.location.area,formatTime(d.availableFrom)].filter(Boolean).join(' · ')}/>
       <section className="panel stack"><h2>{stages[stage]||d.status}</h2><ol className="timeline">{stages.map((label,i)=><li className={i<=stage?'complete':''} key={label}><Check size={15}/>{label}</li>)}</ol>
         <p>{d.available} available of {d.total}</p>
+        {d.organisationId&&<Link className="btn secondary" to={'/chats/offer-'+d.id}><MessageCircle size={17}/>Chat with organisation</Link>}
         {result.data?.filter(offer=>offer.id!==d.id).map(offer=><Row key={offer.id} title={offer.name} detail={offer.status} to={'/donations/track?offer='+offer.id}/>)}
       </section></div>}
   </>;
@@ -601,9 +622,9 @@ export function Ngo({section}:{section:'Donations'|'Requests'|'Grouped Demand'})
   return <><Heading title={section} sub={organisation?name:undefined} back={false}/><Status {...profile}/>
     {!signedIn&&<CTA to="/signin?next=%2Fngo">Sign in with an organisation account</CTA>}
     {profile.data&&!organisation&&<p className="notice">This dashboard is available to organisation accounts.</p>}
-    {organisation&&<><div className="ngo-hero"><div><span className="kicker">VERIFIED ORGANISATION</span><h2>{name}</h2><p>Community collections and deliveries</p></div><Art name="org"/></div>
+    {organisation&&<><div className="ngo-hero"><div><span className="kicker">VERIFIED ORGANISATION</span><h2>{name}</h2><p>Community collections and deliveries</p></div><Art name="ngo-van"/></div>
       {section==='Donations'&&<div className="toolbar"><Link className="inline" to="/commitment">Active assistance</Link></div>}
-      {section==='Requests'&&<div className="toolbar"><Link className="btn" to="/request">Publish an organisation need</Link><Link className="inline" to="/my-requests">My requests</Link></div>}
+      {section==='Requests'&&<div className="toolbar"><Link className="btn" to="/request">Publish an organisation need</Link><Link className="btn" to="/my-requests">My requests</Link></div>}
       <Status loading={offers.loading||requests.loading||groups.loading} error={offers.error||requests.error||groups.error||orgResult.error}/>
       {section==='Requests'?<div className="cards">{requests.data?.map(need=><LiveNeedCard key={need.id} need={need}/>)}</div>:
         section==='Grouped Demand'?<div className="cards">{groups.data?.map(group=><article key={group.id} className="panel stack">
@@ -654,8 +675,32 @@ export function Distribution(){
   return <><Heading title="Plan distribution" back={profile?.organisationId?'/ngo':'/offer'} sub={offer.data?offer.data.available+' '+offer.data.name+' available for allocation.':undefined}/>
     {!id&&<CTA to={profile?.organisationId?'/ngo':'/donations/track'}>Choose a donation</CTA>}
     <Status loading={offer.loading||matches.loading} error={offer.error||matches.error}/>
-    {offer.data&&matches.data&&<MatchPlan key={offer.data.id} offer={offer.data} matches={matches.data}/>}
+    {offer.data&&<div className="stack">
+      <DistributionDonation offer={offer.data}/>
+      {matches.data&&<MatchPlan key={offer.data.id} offer={offer.data} matches={matches.data}/>}
+    </div>}
   </>;
+}
+
+function DistributionDonation({offer}:{offer:Offer}){
+  const photo=useRemote<{url:string}>(offer.hasPhoto?'/offers/'+offer.id+'/photo':null);
+  const contact=offer.contact?.trim();
+  let contactHref:string|undefined;
+  if(contact&&validPhone(contact))contactHref='tel:'+contact.replace(/[^+0-9]/g,'');
+  else if(contact&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact))contactHref='mailto:'+contact;
+  return <div className="split">
+    <section className="panel stack"><h2>Donation details</h2>
+      <div className="match"><Art name={photo.data?.url||'pickup'} alt={offer.name}/><div><h3>{offer.name}</h3><p>{offer.category}</p><p>{offer.available} available of {offer.total} donated</p></div></div>
+      {offer.condition&&<div className="fact"><b>Condition</b>{offer.condition}</div>}
+      {offer.specifications&&<p>{offer.specifications}</p>}
+      {offer.instructions&&<><h3>Additional information</h3><p>{offer.instructions}</p></>}
+    </section>
+    <section className="panel stack"><h2>Donor contact</h2>
+      <p className="meta"><MapPin size={15} aria-hidden="true"/> {formatLocation(offer.location,true)}</p>
+      <div className="fact"><b>Contact</b>{contactHref?<a className="inline" href={contactHref}>{contact}</a>:<span>{contact||'No contact provided'}</span>}</div>
+      {offer.organisationId&&<Link className="btn secondary" to={'/chats/offer-'+offer.id}><MessageCircle size={17}/>{offer.mine?'Chat with organisation':'Chat with donor'}</Link>}
+    </section>
+  </div>;
 }
 
 function MatchPlan({offer,matches}:{offer:Offer;matches:Match[]}){

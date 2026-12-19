@@ -178,9 +178,27 @@ class CoreAPI(unittest.TestCase):
         status, offers = call('POST', '/offers', 'donor', offer)
         self.assertEqual(status, 201, offers)
         offer_id = offers['offers'][0]['id']
+        donation_chat = '/conversations/offer-' + offer_id
         for state in ('scheduled', 'collected'):
             status, updated = call('PATCH', '/offers/' + offer_id, 'ngo', {'status': state})
             self.assertEqual((status, updated['status']), (200, state))
+        self.assertEqual(call('GET', donation_chat, 'reporter')[0], 404)
+        self.assertEqual(call('POST', donation_chat, 'donor-two', {'text': 'Private donation'})[0], 404)
+        status, thread = call('GET', donation_chat, 'ngo')
+        self.assertEqual((status, thread['offerId'], thread['messages']), (200, offer_id, []))
+        self.assertEqual(call('POST', donation_chat, 'ngo', {'text': 'Ready to distribute these blankets.'})[0], 200)
+        status, thread = call('GET', donation_chat, 'donor')
+        self.assertEqual(status, 200)
+        self.assertEqual(thread['messages'][0]['text'], 'Ready to distribute these blankets.')
+        self.assertFalse(thread['messages'][0]['mine'])
+        conversations = call('GET', '/conversations', 'donor')[1]
+        self.assertTrue(next(row for row in conversations if row.get('offerId') == offer_id)['unread'])
+        self.assertEqual(call('POST', donation_chat + '/read', 'donor', {})[0], 200)
+        conversations = call('GET', '/conversations', 'donor')[1]
+        self.assertFalse(next(row for row in conversations if row.get('offerId') == offer_id)['unread'])
+        self.assertEqual(call('POST', donation_chat, 'donor', {'text': 'Thank you.'})[0], 200)
+        self.assertEqual(call('GET', donation_chat, 'ngo')[1]['messages'][-1]['text'], 'Thank you.')
+        self.assertNotIn('lastMessage', call('GET', '/offers/' + offer_id, 'ngo')[1])
         status, result = call('POST', '/allocations', 'ngo', {'offerId': offer_id, 'itemId': item['id'],
                                                               'quantity': 2, 'deliveryTime': when(24)})
         self.assertEqual(status, 201, result)

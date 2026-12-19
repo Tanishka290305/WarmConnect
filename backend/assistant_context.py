@@ -170,9 +170,9 @@ class Retrieval:
                     self.add('Current request', '/requests/' + identifier, view)
                 elif kind == 'chats':
                     row = messages.thread(self.service, identifier)
-                    # Conversation access is checked by the existing allocation service.
+                    # Conversation access is checked before messages are returned.
                     self.add('Current conversation', '/chats/' + identifier,
-                             {'title': row['title'], 'messages': [
+                             {'title': row['title'], 'topic': row['topic'], 'messages': [
                                  {'mine': item['mine'], 'text': public_description(item['text'][:300], ())}
                                  for item in row['messages'][-5:]]})
                 elif identifier != 'new':
@@ -300,7 +300,7 @@ class Retrieval:
         rows = messages.list_conversations(self.service)
         self.add('Your messages', '/chats', {'unreadConversations': sum(row['unread'] for row in rows),
                                            'returnedConversations': len(rows)})
-        self.rows(rows, lambda row: {**compact(row, 'title unread updatedAt'),
+        self.rows(rows, lambda row: {**compact(row, 'title topic unread updatedAt'),
                                     'lastMessage': public_description((row.get('lastMessage') or '')[:180], ())},
                   'Your conversation', lambda row: '/chats/' + row['id'])
 

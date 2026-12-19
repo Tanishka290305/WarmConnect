@@ -238,28 +238,42 @@ def verify_delivery(browser):
 def verify_ngo_navigation(browser):
     page = browser.new_page(viewport={'width': 1440, 'height': 900})
     fixture(page, 'ngo')
-    pages = [('Donations', 'Donations'), ('Requests', 'Requests'), ('Profile', 'Profile'),
-             ('Chats', 'Chats'), ('AI Assistant', 'WarmConnect AI'),
+    pages = [('Donations', 'Donations'), ('Requests', 'Requests'),
              ('Grouped Demand', 'Grouped Demand'), ('Community Impact', 'Community impact')]
+    shortcuts = [('Assistant', 'WarmConnect AI'), ('Chats', 'Chats'), ('Profile', 'Profile')]
     navigation = page.get_by_role('navigation', name='Main navigation')
     expect(navigation.get_by_role('link')).to_have_text([label for label, _ in pages])
     for label, title in pages:
         navigation.get_by_role('link', name=label, exact=True).click()
         expect(page.get_by_role('heading', level=1, name=title, exact=True)).to_be_visible()
+    header = page.locator('header .bar-tools')
+    expect(header.get_by_role('link')).to_have_count(3)
+    for label in ('Chats', 'Notifications', 'Profile'):
+        header.get_by_role('link', name=label, exact=True).click()
+        expect(page.get_by_role('heading', level=1, name=label, exact=True)).to_be_visible()
+    navigation.get_by_role('link', name='Grouped Demand', exact=True).click()
+    assistant = page.get_by_role('link', name='AI assistant', exact=True)
+    expect(assistant).to_have_css('position', 'fixed')
+    assistant.click()
+    expect(page.get_by_role('heading', name='WarmConnect AI')).to_be_visible()
+    expect(page.get_by_text('Using context from /ngo/grouped-demand')).to_be_visible()
     for hidden in ('/home', '/nearby', '/map', '/offer', '/donate', '/volunteer',
-                   '/notifications', '/rewards', '/certificate', '/settings', '/opportunities', '/opportunities/new'):
+                   '/rewards', '/certificate', '/settings', '/opportunities', '/opportunities/new'):
         page.goto(BASE + hidden)
         page.wait_for_url('**/ngo')
         expect(page.get_by_role('heading', name='Donations', exact=True)).to_be_visible()
     page.set_viewport_size({'width': 390, 'height': 844})
     mobile = page.get_by_role('navigation', name='Mobile navigation')
-    expect(mobile.get_by_role('link')).to_have_text([label for label, _ in pages])
+    expect(mobile.get_by_role('link')).to_have_text([label for label, _ in pages + shortcuts])
     page.get_by_role('button', name='Toggle navigation').click()
     expect(page.get_by_role('navigation', name='Menu navigation').get_by_role('link')).to_have_text([label for label, _ in pages])
     page.get_by_role('button', name='Toggle navigation').click()
-    for label, title in pages:
+    for label, title in pages + shortcuts:
         mobile.get_by_role('link', name=label, exact=True).click()
         expect(page.get_by_role('heading', level=1, name=title, exact=True)).to_be_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), label
+    header.get_by_role('link', name='Notifications').click()
+    expect(page.get_by_role('heading', name='Notifications')).to_be_visible()
     page.close()
 
 

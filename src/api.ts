@@ -131,9 +131,11 @@ export type RequestInput = {
 
 export type Offer = {
   hasPhoto?: boolean;
+  mine?: boolean;
   id: string;
   name: string;
   category: string;
+  specifications?: string;
   total: number;
   available: number;
   condition: OfferResource['condition'] | null;

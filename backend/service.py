@@ -155,19 +155,38 @@ class Community:
         reporter = self.user_id()
 
         def prepare():
-            beneficiary = text(data, 'beneficiary', 40)
+            organisation = self.organisation_for_user()
+            beneficiary = 'Organisation or community' if organisation else text(data, 'beneficiary', 40)
             if beneficiary not in {'Myself', 'Someone else', 'Animal', 'Organisation or community', 'My family'}:
                 raise Problem(400, 'Select a supported beneficiary.')
             lines = data.get('items')
             if not isinstance(lines, list) or not 1 <= len(lines) <= MAX_ITEMS or any(not isinstance(line, dict) for line in lines):
                 raise Problem(400, f'Provide between 1 and {MAX_ITEMS} resource items.')
-            loc = location(data)
+            if organisation:
+                member_profile = self.store.get('profile#' + reporter) or {}
+                registered = self.require('organisation', organisation)
+                registered_location = registered.get('location') or {}
+                city = (member_profile.get('city') or registered_location.get('city') or registered.get('city') or '').strip()
+                if not city:
+                    raise Problem(400, 'Add your organisation’s city in your profile before publishing a request.')
+                if registered_location.get('city', '').casefold() == city.casefold():
+                    loc = location({'location': registered_location})
+                    supplied_location = data.get('location')
+                    supplied_state = text(supplied_location, 'state', 150, False) if isinstance(supplied_location, dict) else ''
+                    loc['state'] = member_profile.get('state') or loc['state'] or supplied_state
+                else:
+                    loc = location(data)
+                    if loc['city'].casefold() != city.casefold():
+                        raise Problem(400, 'Use your organisation’s saved profile city for this request.')
+                    loc.update(area=city, city=city, state=member_profile.get('state') or loc['state'], address='', landmark='')
+            else:
+                loc = location(data)
             request = record('request', reporterId=reporter, beneficiary=beneficiary,
                              description=text(data, 'description', 2000), location=loc,
                              requiredBy=optional_timestamp(data, 'requiredBy'), availability=text(data, 'availability', 250, False),
                              contact=text(data, 'contact', 250), shelter=text(data, 'shelter', 250, False),
                              additionalInfo=text(data, 'additionalInfo', 1000, False),
-                             urgent=data.get('urgent') is True, organisationId=None,
+                             urgent=data.get('urgent') is True, organisationId=organisation,
                              beneficiaryCount=integer(data, 'beneficiaryCount') if data.get('beneficiaryCount') is not None else None)
             photo = text(data, 'photoKey', 170, False)
             if photo:
@@ -366,7 +385,8 @@ class Community:
 
     def offer_view(self, offer):
         own = offer['donorId'] == self.user.get('sub')
-        value = public(offer, 'donorId', 'location', 'contact', 'instructions', 'photoKey')
+        value = public(offer, 'donorId', 'location', 'contact', 'instructions', 'photoKey',
+                       'messageAt', 'lastMessage', 'lastSender')
         value['location'] = public_location(offer['location'])
         value['mine'] = own
         if own or (offer['organisationId'] and offer['organisationId'] == self.organisation_for_user()):

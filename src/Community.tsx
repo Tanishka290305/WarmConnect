@@ -107,22 +107,22 @@ export function VoiceUpdate(){
       }}>Submit for confirmation <Send size={16}/></button></>}
     </section></div></>;
 }
-type ConversationSummary={id:string;requestId:string;title:string;lastMessage?:string;unread:boolean};
-type ConversationData={id:string;requestId:string;title:string;canSend:boolean;messages:{id:string;mine:boolean;text:string}[]};
+type ConversationSummary={id:string;requestId?:string;offerId?:string;title:string;topic:string;lastMessage?:string;unread:boolean};
+type ConversationData={id:string;requestId?:string;offerId?:string;title:string;topic:string;canSend:boolean;messages:{id:string;mine:boolean;text:string;senderName:string}[]};
 
 export function Chats(){
   const {signedIn}=useLive();
   const [search,setSearch]=useState('');
   const [tab,setTab]=useState('All');
   const result=useRemote<ConversationSummary[]>(signedIn?'/conversations':null,8000);
-  const rows=result.data?.filter(row=>(row.title+' '+(row.lastMessage||'')).toLowerCase().includes(search.trim().toLowerCase())
+  const rows=result.data?.filter(row=>[row.title,row.topic,row.lastMessage].filter(Boolean).join(' ').toLowerCase().includes(search.trim().toLowerCase())
     &&(tab==='All'||row.unread));
   return <><Heading title="Chats"/><div className="panel narrow stack">
     {!signedIn&&<CTA to="/signin?next=%2Fchats">Sign in to see your conversations</CTA>}
     {signedIn&&<><input aria-label="Search messages" placeholder="Search messages" value={search} onChange={e=>setSearch(e.target.value)}/>
       <Choices items={['All','Unread']} value={tab} set={setTab}/><Status {...result}/>
-      {rows?.map(row=><Link className="person" key={row.id} to={'/chats/'+row.id}><Art name="chat"/>
-        <span><b>{row.title}</b><small>{row.lastMessage||'Coordinate this contribution'}</small></span>
+      {rows?.map(row=><Link className="person conversation-row" key={row.id} to={'/chats/'+row.id}><Art name="chat"/>
+        <span><b>{row.title}</b><small>{row.topic}</small>{row.lastMessage&&<small>{row.lastMessage}</small>}</span>
         {row.unread&&<i className="unread"/>}<MessageCircle size={18}/></Link>)}
       {rows?.length===0&&<p>No conversations match.</p>}</>}
   </div></>;
@@ -131,6 +131,7 @@ export function Chats(){
 export function Conversation(){
   const {who}=useParams();
   const {signedIn}=useLive();
+  const {data:profile}=useProfile();
   const path=signedIn&&who?'/conversations/'+encodeURIComponent(who):null;
   const result=useRemote<ConversationData>(path,4000);
   const action=useAction();
@@ -139,11 +140,12 @@ export function Conversation(){
   useEffect(()=>{
     if(path&&last&&!last.mine)void api(path+'/read',{method:'POST',body:{}}).catch(()=>{});
   },[path,last?.id,last?.mine]);
-  return <><Heading title={row?.title||'Conversation'} back="/chats"/><div className="panel narrow stack">
+  return <><Heading title={row?.title||'Conversation'} sub={row?.topic} back="/chats"/><div className="panel narrow stack">
     {!signedIn&&<CTA to={'/signin?next='+encodeURIComponent('/chats/'+(who||''))}>Sign in to see this conversation</CTA>}
-    <Status {...result}/>{row&&<><Row to={'/requests/'+row.requestId} title="View request"/>
-      {row.messages.map(item=><div className={'bubble'+(item.mine?' out':'')} key={item.id}>{item.text}</div>)}
-      {row.messages.length===0&&<p>Start a conversation about this contribution.</p>}
+    <Status {...result}/>{row&&<>
+      {row.offerId?<Row to={(profile?.organisationId?'/distribution':'/donations/track')+'?offer='+row.offerId} title="View donation"/>:row.requestId&&<Row to={'/requests/'+row.requestId} title="View request"/>}
+      {row.messages.map(item=><div className={'bubble'+(item.mine?' out':'')} key={item.id}>{!item.mine&&item.senderName&&<small className="message-sender">{item.senderName}</small>}<span>{item.text}</span></div>)}
+      {row.messages.length===0&&<p>Start a conversation about this {row.offerId?'donation':'contribution'}.</p>}
       <Status error={action.error}/>
       {row.canSend&&<Composer label="Message" send={value=>void action.run(path!,'POST',{text:value})}/>}
     </>}
@@ -364,7 +366,7 @@ export function Notifications(){
   const profile=useProfile();
   const allocations=useRemote<Allocation[]>(signedIn?'/allocations':null,8000);
   const conversations=useRemote<ConversationSummary[]>(signedIn&&profile.data?.preferences.messages!==false?'/conversations':null,8000);
-  const rewards=useRemote<RewardsData>(signedIn&&profile.data?.preferences.rewards?'/profile/rewards':null);
+  const rewards=useRemote<RewardsData>(signedIn&&!profile.data?.organisationId&&profile.data?.preferences.rewards?'/profile/rewards':null);
   const [error,setError]=useState('');
   const [read,setRead]=useState(false);
   const unread=conversations.data?.filter(row=>row.unread)||[];
@@ -383,7 +385,7 @@ export function Notifications(){
       <button className="inline" disabled={unread.length===0} onClick={()=>void markRead()}>{read&&!unread.length?'Messages read':'Mark messages read'}</button></div>
       <Status loading={allocations.loading||conversations.loading} error={error||allocations.error||conversations.error}/>
       {deliveries.map(row=><Row key={row.id} to={'/confirm?allocation='+row.id} title={row.pending+' items awaiting confirmation'} detail={row.item?.name}/>)}
-      {unread.map(row=><Row key={row.id} to={'/chats/'+row.id} title={'New message about '+row.title} detail={row.lastMessage}/>)}
+      {unread.map(row=><Row key={row.id} to={'/chats/'+row.id} title={'New message in chat with '+row.title} detail={row.lastMessage}/>)}
       {Boolean(rewards.data?.badges.length)&&<Row to="/rewards" title="View your earned badges"/>}
       {!deliveries.length&&!unread.length&&!rewards.data?.badges.length&&<p>No new activity.</p>}</>}
   </section></>;
