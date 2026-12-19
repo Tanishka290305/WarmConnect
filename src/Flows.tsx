@@ -1,10 +1,10 @@
 import SmartMatching from './SmartMatching';
 import PlaceSearch from './PlaceSearch';
-import {useEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
 import {ArrowRight,MapPin,Check,MessageCircle} from 'lucide-react';
 import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput} from './shared';
-import {api,formatTime,message,uploadMedia,type Allocation,type AssistantReply,type DemandGroup,type Location,type Match,type NearbyOffer,type Need,type Offer,type Opportunity,type Organisation,type RequestInput,type Resource} from './api';
+import {api,formatTime,message,uploadMedia,type Allocation,type AssistantReply,type DemandGroup,type Extraction,type Location,type Match,type NearbyOffer,type Need,type Offer,type Opportunity,type Organisation,type RequestInput} from './api';
 import {Status,useAction,useAssistantPageContext,useCityCenter,useLive,useNearby,useProfile,useRemote} from './live';
 import {blankLocation,formatLocation,LiveNeedCard,localInputTime,LocationFields,NearbyRadiusSelect,requestImage,requestTitle,SaveRequest,toIso,validLocation,type LocationDraft} from './live-ui';
 import {stateForCity} from './india-locations';
@@ -23,7 +23,6 @@ function PhotoPanel({image,title,sub,photoUpload}:{image?:string,title:string,su
   </aside>;
 }
 
-type Extraction={summary:string;questions:string[];beneficiary?:string;locationHint?:string;items:(Omit<Resource,'quantity'>&{quantity:number|null})[]};
 const beneficiaryTypes=[
   {value:'Myself',label:'Myself'},
   {value:'Someone else',label:'Someone else'},
@@ -42,7 +41,7 @@ const requestCategories=[
   {category:'Animal assistance',label:'Animal assistance'},
   {category:'Medical assistance',label:'Medical'},
 ];
-type RequestItem={category:string;quantity:number;name?:string;touched?:boolean};
+type RequestItem={category:string;quantity:number;name?:string;specifications?:string;touched?:boolean};
 const requestResource:RequestItem={category:'Blankets',quantity:0};
 const donationCategories=[
   {category:'Clothes',label:'Clothes'},
@@ -59,14 +58,14 @@ function validPhone(value:string){
   return /^\+?[0-9][0-9 ().-]*$/.test(phone)&&digits>=7&&digits<=15;
 }
 
-function requestItems(resources:readonly {category:string;quantity:number|null;name?:string}[]):RequestItem[]{
+function requestItems(resources:readonly {category:string;quantity:number|null;name?:string;specifications?:string}[]):RequestItem[]{
   return resources.map(item=>({
     category:requestCategories.some(choice=>choice.category===item.category)?item.category:'',
-    quantity:item.quantity??0,name:item.name,
+    quantity:item.quantity??0,name:item.name,specifications:item.specifications||undefined,
   }));
 }
 
-function useQuantitySuggestions(description:string,mode:'request'|'offer',setItems:React.Dispatch<React.SetStateAction<RequestItem[]>>){
+function useQuantitySuggestions(description:string,setItems:React.Dispatch<React.SetStateAction<RequestItem[]>>){
   const {signedIn}=useLive();
   const initial=useRef(description);
   useEffect(()=>{
@@ -74,7 +73,7 @@ function useQuantitySuggestions(description:string,mode:'request'|'offer',setIte
     const controller=new AbortController();
     const timer=window.setTimeout(async()=>{
       try{
-        const result=await api<Extraction>('/ai/extract',{method:'POST',body:{text:description,mode},signal:controller.signal});
+        const result=await api<Extraction>('/ai/extract',{method:'POST',body:{text:description,mode:'offer'},signal:controller.signal});
         if(controller.signal.aborted||!result.items.length)return;
         const suggested=requestItems(result.items).filter(row=>row.category);
         if(!suggested.length)return;
@@ -89,12 +88,50 @@ function useQuantitySuggestions(description:string,mode:'request'|'offer',setIte
       }catch{/* Optional suggestions never block manual entry. */}
     },1000);
     return ()=>{window.clearTimeout(timer);controller.abort()};
-  },[description,mode,setItems,signedIn]);
+  },[description,setItems,signedIn]);
+}
+
+function useRequestDraftSuggestion(description:string,apply:(draft:Extraction)=>void){
+  const {signedIn}=useLive();
+  const initial=useRef(description);
+  const trigger=useRef<()=>void>(null);
+  const [status,setStatus]=useState<{text:string;pending?:boolean;error?:string;filled?:boolean}>();
+  useEffect(()=>{
+    if(!signedIn||!description.trim())return;
+    const controller=new AbortController();
+    let cached:Extraction|undefined;
+    let pending=false;
+    async function fill(){
+      if(pending)return;
+      if(cached){
+        apply(cached);
+        return;
+      }
+      pending=true;
+      setStatus({text:description,pending:true});
+      try{
+        const result=await api<Extraction>('/ai/extract',{method:'POST',body:{text:description,mode:'request'},signal:controller.signal});
+        if(controller.signal.aborted)return;
+        cached=result;
+        apply(result);
+        setStatus({text:description,filled:result.items.length>0});
+      }catch(failure){
+        if(!controller.signal.aborted)setStatus({text:description,error:message(failure)});
+      }finally{
+        pending=false;
+      }
+    }
+    const timer=description!==initial.current&&description.trim().length>=4
+      ?window.setTimeout(()=>void fill(),1000):undefined;
+    trigger.current=()=>{window.clearTimeout(timer);void fill()};
+    return ()=>{window.clearTimeout(timer);controller.abort();trigger.current=null};
+  },[description,signedIn,apply]);
+  return {fill:()=>trigger.current?.(),...(status?.text===description?status:undefined)};
 }
 
 type OptionalRequestDetails={requiredBy:string;beneficiaryCount:string;additionalInfo:string};
 
-function optionalRequestDetails(request?:RequestInput|Need|null):OptionalRequestDetails{
+function optionalRequestDetails(request?:Pick<RequestInput,'requiredBy'|'beneficiaryCount'|'additionalInfo'>|null):OptionalRequestDetails{
   return {requiredBy:localInputTime(request?.requiredBy),beneficiaryCount:request?.beneficiaryCount?.toString()||'',additionalInfo:request?.additionalInfo||''};
 }
 
@@ -105,7 +142,9 @@ function checkedOptionalDetails(details:OptionalRequestDetails){
 }
 
 function OptionalRequestFields({value,set}:{value:OptionalRequestDetails;set:(value:OptionalRequestDetails)=>void}){
-  const [expanded,setExpanded]=useState(Boolean(value.requiredBy||value.beneficiaryCount||value.additionalInfo));
+  const hasDetails=Boolean(value.requiredBy||value.beneficiaryCount||value.additionalInfo);
+  const [expanded,setExpanded]=useState(hasDetails);
+  useEffect(()=>{if(hasDetails)setExpanded(true)},[hasDetails]);
   return <details className="optional-details" open={expanded} onToggle={event=>setExpanded(event.currentTarget.open)}>
     <summary>Optional details</summary>
     <div className="stack">
@@ -139,21 +178,44 @@ export function RequestForm(){
   });
   const [loc,setLoc]=useState<LocationDraft>(editing?{...editing.location,address:editing.location.address||editing.location.area,state:editing.location.state||stateForCity(editing.location.city),latitude:String(editing.location.latitude),longitude:String(editing.location.longitude)}:{...blankLocation,address:assistant?.locationHint||'',city:profile?.city || '',state:profile?.state||stateForCity(profile?.city)});
   const [desc,setDesc]=useState(editing?.description || assistant?.summary || '');
-  const [urg,setUrg]=useState(editing?.urgent || false);
-  const [optional,setOptional]=useState(()=>optionalRequestDetails(editing));
+  const [urg,setUrg]=useState(editing?.urgent ?? assistant?.urgent ?? false);
+  const [optional,setOptional]=useState(()=>optionalRequestDetails(editing??assistant));
   const [contact,setContact]=useState(editing?.contact || profile?.phone || '');
   const [photo,setPhoto]=useState<string>(editing?state?.photo||'':'');
   const [error,setError]=useState('');
   const extraction=useAction();
-  useQuantitySuggestions(desc,'request',setItems);
+  const changed=useRef({beneficiary:Boolean(editing),urgency:Boolean(editing),optional:Boolean(editing)});
+  const applyDraft=useCallback((suggestion:Extraction)=>{
+    const beneficiary=requestBeneficiary(suggestion.beneficiary);
+    if(!organisation&&!changed.current.beneficiary)setWho(beneficiary||'');
+    if(!organisation)setLoc(current=>current.latitude||current.longitude
+      ?current:{...current,address:suggestion.locationHint});
+    if(!changed.current.urgency)setUrg(suggestion.urgent??false);
+    if(!changed.current.optional)setOptional(current=>({...current,
+      requiredBy:localInputTime(suggestion.requiredBy),
+      beneficiaryCount:suggestion.beneficiaryCount?.toString()||'',
+    }));
+    const suggested=requestItems(suggestion.items).filter(row=>row.category);
+    if(!suggested.length)return;
+    setItems(rows=>{
+      if(rows.every(row=>!row.touched))return suggested;
+      return rows.map(row=>{
+        if(row.touched)return row;
+        const matches=suggested.filter(other=>other.category===row.category&&(!row.name||row.name===other.name));
+        return matches.length===1?matches[0]:row;
+      });
+    });
+  },[organisation]);
+  const suggestion=useRequestDraftSuggestion(desc,applyDraft);
 
   function updateItem(index:number,changes:Partial<RequestItem>){
-    setItems(current=>current.map((item,i)=>i===index?{...item,...changes,touched:true,...(changes.category?{name:changes.category}:{})}:item));
+    setItems(current=>current.map((item,i)=>i===index?{...item,...changes,touched:true,...(changes.category&&changes.category!==item.category?{name:changes.category,specifications:undefined}:{})}:item));
   }
 
   function review(){
     try {
       if(!desc.trim())throw new Error('Describe the need before reviewing.');
+      if(!organisation&&!who)throw new Error('Choose who needs help before reviewing.');
       if(!validPhone(contact))throw new Error('Enter a valid contact phone number before reviewing.');
       if(items.some(item=>!item.category))throw new Error('Choose what you need for each item.');
       if(items.some(item=>!Number.isInteger(item.quantity)||item.quantity<0||item.quantity>10000))throw new Error('Enter a whole-number quantity from 1 to 10,000 for each item.');
@@ -170,7 +232,7 @@ export function RequestForm(){
       }else{
         location=validLocation(loc);
       }
-      const body:RequestInput={beneficiary:organisation?'Organisation or community':who,items:items.map(item=>({category:item.category,name:item.name||item.category,quantity:item.quantity})),description:desc,urgent:urg,
+      const body:RequestInput={beneficiary:organisation?'Organisation or community':who,items:items.map(item=>({category:item.category,name:item.name||item.category,quantity:item.quantity,specifications:item.specifications?.trim()})),description:desc,urgent:urg,
         location,contact:contact.trim(),...checkedOptionalDetails(optional)};
       if(!extraction.requireSignIn())return;
       setDraft(body);
@@ -180,44 +242,37 @@ export function RequestForm(){
     }
   }
 
-  async function extract(){
-    const result=await extraction.run<Extraction>('/ai/extract','POST',{text:desc,mode:'request'},false);
-    if(!result)return;
-    const beneficiary=requestBeneficiary(result.beneficiary);
-    if(!organisation&&beneficiary)setWho(beneficiary);
-    if(!organisation&&result.locationHint)setLoc(current=>current.address?current:{...current,address:result.locationHint!});
-    if(result.items.length)setItems(current=>requestItems(result.items).map(suggestion=>{
-      const saved=current.filter(row=>row.touched&&row.category===suggestion.category&&(!row.name||row.name===suggestion.name));
-      return saved.length===1?{...suggestion,quantity:saved[0].quantity,touched:true}:suggestion;
-    }));
-  }
-
   const locationLoading=Boolean(organisation&&(organisations.loading||(!organisations.error&&organisationCity&&!registeredLocation&&!organisationCenter)));
   return <><Heading title="Request help" sub={organisation?'Publish a need for your organisation.':'Get help for yourself, someone else, an animal, or an organisation.'} back={organisation?'/ngo/requests':undefined}/>
     <div className="split"><PhotoPanel image={photo||undefined} title="Winter essentials" photoUpload={{photo,set:setPhoto,compactChange:true}}/><section className="panel stack">
       {!organisation&&<><h3>Who needs help?</h3>
       <div className="choices request-categories" role="group" aria-label="Who needs help?">
-        {beneficiaryTypes.map(({value,label})=><button key={value} type="button" aria-pressed={who===value} className={who===value?'chosen':''} onClick={()=>setWho(value)}>{label}</button>)}
+        {beneficiaryTypes.map(({value,label})=><button key={value} type="button" aria-pressed={who===value} className={who===value?'chosen':''} onClick={()=>{changed.current.beneficiary=true;setWho(value)}}>{label}</button>)}
       </div></>}
       <div className="request-description">
         <label>Describe the need<textarea maxLength={2000} value={desc} placeholder={organisation?'What would help your organisation?':'What would help, and where?'} onChange={e=>setDesc(e.target.value)}/></label>
         <VoiceInput iconOnly onText={value=>setDesc(value.slice(0,2000))}/>
       </div>
-      <button className="btn secondary" disabled={!desc.trim()||extraction.pending} onClick={()=>void extract()}>{extraction.pending?'Filling automatically…':'Fill it automatically with AI'}</button>
-      <Status error={extraction.error}/>
+      <button className="btn secondary" disabled={!desc.trim()||suggestion.pending} onClick={()=>{if(extraction.requireSignIn())suggestion.fill()}}>{suggestion.pending?'Filling automatically…':'Fill it automatically with AI'}</button>
+      <Status error={suggestion.error}/>
+      {suggestion.filled!==undefined&&<small role="status">{suggestion.filled
+        ?'Review the suggested fields and confirm the location before continuing.'
+        :'Choose what you need below.'}</small>}
       {items.map((item,index)=><section className="stack" key={index}>
         <h3>What do you need?</h3>
         <div className="choices request-categories" role="group" aria-label="What do you need?">
           {requestCategories.map(({category,label})=><button key={category} type="button" aria-pressed={category===item.category} className={category===item.category?'chosen':''} onClick={()=>updateItem(index,{category})}>{label}</button>)}
         </div>
         <label className="line quantity-field">{item.name||'Item'} quantity (optional)<input type="text" aria-label="Quantity" inputMode="numeric" placeholder="Unspecified" value={item.quantity||''} onChange={e=>{const raw=e.target.value;if(/^\d{0,5}$/.test(raw)&&(!raw||Number(raw)>0)&&Number(raw)<=10000)updateItem(index,{quantity:Number(raw)})}}/></label>
+        {item.specifications!==undefined&&<label>Item details (optional)<input value={item.specifications} maxLength={300}
+          onChange={e=>updateItem(index,{specifications:e.target.value})}/></label>}
         {items.length>1&&<button className="inline" onClick={()=>setItems(current=>current.filter((_,i)=>i!==index))}>Remove item</button>}
       </section>)}
       <label>Contact phone number (required)<input type="tel" autoComplete="tel" required maxLength={40} placeholder="Phone number" value={contact} onChange={e=>setContact(e.target.value)}/></label>
       <small>Signed-in users can see this number in your request details.</small>
-      <label className="check"><input type="checkbox" checked={urg} onChange={e=>setUrg(e.target.checked)}/> Urgent request</label>
+      <label className="check"><input type="checkbox" checked={urg} onChange={e=>{changed.current.urgency=true;setUrg(e.target.checked)}}/> Urgent request</label>
       {!organisation&&<section className="stack"><h3>Address (required)</h3><LocationFields value={loc} set={setLoc}/></section>}
-      <OptionalRequestFields value={optional} set={setOptional}/>
+      <OptionalRequestFields value={optional} set={value=>{changed.current.optional=true;setOptional(value)}}/>
       {items.some(item=>['Medical assistance','Animal assistance'].includes(item.category))&&<p className="notice">Seek appropriate professional care for medical needs or injured animals.</p>}
       <Status loading={locationLoading} error={error}/><button className="btn" disabled={locationLoading} onClick={review}>Review request<ArrowRight size={17}/></button>
     </section></div></>;
@@ -254,7 +309,8 @@ export function Review(){
   return <><Heading title="Review request" back={back}/><div className="split"><PhotoPanel image={photo||(d.beneficiary==='Animal'?'dogs':'blankets')} title="Request summary" sub={d.description}/><section className="panel stack">
     <div className="line"><h2>Request summary</h2><Link className="inline" state={{photo}} to={back+'?edit'}>Edit</Link></div>
     {Object.entries(facts).map(([label,value])=><div className="fact" key={label}><b>{label}</b>{value}</div>)}
-    {d.items.map((item,index)=><div className="fact" key={index}><b>{item.name}</b>{item.quantity||'Unspecified'}</div>)}
+    {d.items.map((item,index)=><div className="fact" key={index}><b>{item.name}</b>
+      <span>{item.quantity||'Unspecified'}{item.specifications&&' · '+item.specifications}</span></div>)}
     <p className="notice">The state and city are public. Any uploaded photo appears on the request listing. Addresses and coordination contacts are shared with authorised participants.</p><Status error={error||action.error}/>
     <button className="btn" disabled={pending||action.pending} onClick={()=>void post()}>Post request <ArrowRight size={17}/></button>
   </section></div></>;
@@ -460,7 +516,7 @@ export function Donate(){
   const [loc,setLoc]=useState({...blankLocation,address:assistant?.locationHint||'',city:profile?.city||'',state:profile?.state||stateForCity(profile?.city)});
   const [contact,setContact]=useState(profile?.phone||'');
   const [instructions,setInstructions]=useState(assistant?.summary.slice(0,400)||'');
-  useQuantitySuggestions(instructions,'offer',setItems);
+  useQuantitySuggestions(instructions,setItems);
   const [error,setError]=useState('');
   const [uploading,setUploading]=useState(false);
   const [photoKey,setPhotoKey]=useState('');

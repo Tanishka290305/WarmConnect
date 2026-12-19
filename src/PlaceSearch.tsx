@@ -13,6 +13,7 @@ export default function PlaceSearch({label = 'Location', selected, initialQuery 
   const inputId = useId();
   const input = useRef<HTMLInputElement>(null);
   const request = useRef<AbortController>(null);
+  const previousInitialQuery = useRef(initialQuery);
   const [query, setQuery] = useState(initialQuery);
   const [editing, setEditing] = useState(false);
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
@@ -20,6 +21,17 @@ export default function PlaceSearch({label = 'Location', selected, initialQuery 
   const [error, setError] = useState('');
   const open = editing || !selected;
   const term = query.trim();
+
+  useEffect(() => {
+    const previous = previousInitialQuery.current;
+    previousInitialQuery.current = initialQuery;
+    if (!selected && initialQuery !== previous && query === previous) {
+      setQuery(initialQuery);
+      setSuggestions([]);
+      setStatus('');
+      setError('');
+    }
+  }, [initialQuery, query, selected]);
 
   useEffect(() => {
     if (!open || term.length < 3) return;

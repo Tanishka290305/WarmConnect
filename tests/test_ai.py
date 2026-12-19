@@ -21,6 +21,24 @@ class AIExtraction(unittest.TestCase):
             parse_extraction('{"items":[{"category":"Blankets","name":"Blanket","quantity":-4}]}', 'request')
         self.assertEqual(problem.exception.status, 502)
 
+    def test_animal_context_overrides_generic_bedding_category(self):
+        answer = {'beneficiary': 'Animal', 'urgent': True, 'beneficiaryCount': 3,
+                  'requiredBy': '2026-12-20T17:00:00+05:30', 'locationHint': 'Vaishali Nagar, Jaipur',
+                  'items': [{'category': 'Blankets', 'name': 'Bedding', 'quantity': 2,
+                             'specifications': 'Washable'}]}
+        draft = parse_extraction(json.dumps(answer), 'request')
+        self.assertEqual(draft['items'], [{**answer['items'][0], 'category': 'Animal assistance'}])
+        self.assertEqual((draft['beneficiary'], draft['beneficiaryCount'], draft['urgent']), ('Animal', 3, True))
+        self.assertEqual(draft['requiredBy'], '2026-12-20T11:30:00+00:00')
+        self.assertEqual(draft['locationHint'], answer['locationHint'])
+
+    def test_invalid_optional_fields_do_not_block_the_draft(self):
+        answer = {'beneficiary': 'Someone else', 'urgent': 'unknown', 'beneficiaryCount': -3,
+                  'requiredBy': 'tomorrow', 'items': [{'category': 'Blankets', 'name': 'Blanket', 'quantity': None}]}
+        draft = parse_extraction(json.dumps(answer), 'request')
+        self.assertFalse({'urgent', 'beneficiaryCount', 'requiredBy'} & draft.keys())
+        self.assertEqual((draft['items'][0]['category'], draft['items'][0]['quantity']), ('Blankets', None))
+
     def test_uses_only_api_gateway_access_token_claims(self):
         values = {'rawPath': '/ai/extract', 'headers': {'Authorization': 'Bearer local-reporter'},
                   'body': json.dumps({'mode': 'request', 'text': 'Two blankets'})}

@@ -105,6 +105,7 @@ export type ImpactData = {
 
 export type Extraction = {
   summary:string; questions:string[]; beneficiary:string; locationHint:string;
+  urgent?:boolean; beneficiaryCount?:number; requiredBy?:string;
   items:{category:string; name:string; quantity:number|null; specifications?:string}[];
 };
 export type AssistantReply = {

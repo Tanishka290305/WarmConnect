@@ -8,7 +8,7 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
-from .domain import CATEGORIES, MAX_ITEMS, REQUEST_CATEGORIES, Problem, text
+from .domain import CATEGORIES, MAX_ITEMS, REQUEST_CATEGORIES, Problem, optional_timestamp, text
 from .http import body, claims, logger, response, store
 from .assistant_context import retrieve
 from .storage import json_value
@@ -25,6 +25,19 @@ area with no phone, name or full address, and items is an array of objects with 
 quantity (whole number from 1 to 10000 or null if unknown) and specifications (string).
 Use plain English category and item labels so public requests can match donations.
 Map each explicit count, including number words, to its own resource. People counts, addresses, dates and contact numbers are not supply quantities. Keep each distinct resource in its own item. Do not guess missing names, counts or location.
+For requests, classify each resource by who or what will use it. Dogs, puppies, cats, kittens
+and other animals receiving help are Animal beneficiaries, even if the word "animal" is absent.
+Put bedding, blankets, food and other supplies intended for animals in Animal assistance.
+For example, "a dog needs bedding" is Animal, Animal assistance, Bedding, unknown quantity.
+"Three puppies urgently need two washable blankets" is Animal, Animal assistance, Washable
+blanket, quantity 2, beneficiaryCount 3, urgent true. If blankets are for people, use Blankets.
+When a report covers people and animals, use the intended recipient of each item to classify it.
+For requests also return urgent (true for an explicitly urgent or immediate need, false if explicitly
+non-urgent, otherwise null), beneficiaryCount (the stated count of beneficiaries, otherwise null),
+and requiredBy (ISO 8601 date and time with offset, or null unless a calendar date and time are
+unambiguous). Use +05:30 for stated local times in India. Do not turn urgency into a deadline.
+Capture stated requirements such as size, material or dietary needs in specifications. Do not
+infer unstated requirements. Include any explicitly named area and city together in locationHint.
 If a mandatory detail is missing, include a question and leave the field blank or null.
 Do not include personal identifiers or exact addresses in the summary or answers.
 For medical concerns recommend relevant professional assistance in the summary.
@@ -46,6 +59,10 @@ Use category only when the user's request mentions a supplied category, otherwis
 For delivery, give the number explicitly delivered as quantity, or null if missing.
 For request or offer, draft is an object with summary, questions, beneficiary, locationHint and items.
 Each item has category, name, quantity (integer or null), and specifications. Do not guess. Otherwise draft is null.
+For request drafts, classify pets and stray animals as Animal beneficiaries. Use Animal assistance
+for bedding, blankets, food or other supplies intended for animals. Preserve stated requirements.
+Extract urgent, beneficiaryCount and requiredBy when clearly stated. Counts of recipients are
+separate from counts of supplies. Use null for uncertain values or deadlines without a date and time.
 Provide a concise reply in message. Direct people who need help for themselves or others to Request help.
 Use request or offer only when the user wants to prepare a new report or donation.
 Use delivery only when the user states a delivery amount to prepare an update.
@@ -163,20 +180,39 @@ def parse_extraction(answer, mode):
         if not isinstance(beneficiary, str) or not isinstance(area, str) or len(area) > 150:
             raise ValueError()
         items = []
+        categories = REQUEST_CATEGORIES if mode == 'request' else CATEGORIES
         for item in result['items']:
             if not isinstance(item, dict) or not isinstance(item.get('category'), str) or item['category'] not in CATEGORIES:
+                raise ValueError()
+            category = item['category']
+            if mode == 'request' and (beneficiary == 'Animal' or category == 'Animal bedding'):
+                category = 'Animal assistance'
+            if category not in categories:
                 raise ValueError()
             name, quantity, specifications = item.get('name'), item.get('quantity'), item.get('specifications', '')
             if (not isinstance(name, str) or not 1 <= len(name.strip()) <= 150
                     or not isinstance(specifications, str) or len(specifications) > 300
                     or (quantity is not None and (type(quantity) is not int or not 1 <= quantity <= 10000))):
                 raise ValueError()
-            items.append({'category': item['category'], 'name': name.strip(), 'quantity': quantity,
+            items.append({'category': category, 'name': name.strip(), 'quantity': quantity,
                           'specifications': specifications.strip()})
         if not items:
             questions.append('Which resources are needed?' if mode == 'request' else 'Which resources are available?')
-        return {'summary': summary.strip(), 'questions': list(dict.fromkeys(questions)), 'items': items,
-                'beneficiary': beneficiary if beneficiary in BENEFICIARIES else '', 'locationHint': area.strip()}
+        draft = {'summary': summary.strip(), 'questions': list(dict.fromkeys(questions)), 'items': items,
+                 'beneficiary': beneficiary if beneficiary in BENEFICIARIES else '', 'locationHint': area.strip()}
+        if mode == 'request':
+            if type(result.get('urgent')) is bool:
+                draft['urgent'] = result['urgent']
+            count = result.get('beneficiaryCount')
+            if type(count) is int and 1 <= count <= 10000:
+                draft['beneficiaryCount'] = count
+            try:
+                deadline = optional_timestamp(result, 'requiredBy')
+            except Problem:
+                deadline = None
+            if deadline:
+                draft['requiredBy'] = deadline
+        return draft
     except (ValueError, TypeError) as exc:
         raise Problem(502, 'The model could not prepare a structured draft. Complete the fields manually.') from exc
 

@@ -279,6 +279,48 @@ def verify_volunteering(browser):
     expect(donor.get_by_text('Resources distributed', exact=True)).to_be_visible()
 
 
+def verify_request_autofill(browser):
+    page = browser.new_page(viewport={'width': 390, 'height': 844})
+    extraction = {'beneficiary': 'Animal', 'summary': 'Bedding for three puppies.', 'questions': [],
+                  'urgent': True, 'beneficiaryCount': 3, 'requiredBy': '2030-12-20T11:30:00+00:00',
+                  'locationHint': 'Vaishali Nagar, Jaipur',
+                  'items': [{'name': 'Bedding', 'category': 'Animal assistance', 'quantity': 2,
+                             'specifications': 'Washable'}]}
+    requests = []
+
+    def extract(route):
+        requests.append(route.request.post_data_json['text'])
+        route.fulfill(json=extraction)
+
+    page.route('**/api/ai/extract', extract)
+    mock_places(page)
+    fixture(page, 'reporter')
+    visit(page, '/request')
+    description = page.get_by_label('Describe the need')
+    description.fill('Three puppies urgently need two washable bedding mats in Vaishali Nagar, Jaipur.')
+    page.get_by_role('button', name='Fill it automatically with AI').click()
+    expect(page.get_by_role('button', name='Animal', exact=True)).to_have_attribute('aria-pressed', 'true')
+    expect(page.get_by_role('button', name='Animal assistance', exact=True)).to_have_attribute('aria-pressed', 'true')
+    expect(page.get_by_label('Quantity', exact=True)).to_have_value('2')
+    expect(page.get_by_label('Number of beneficiaries')).to_have_value('3')
+    expect(page.get_by_label('Required by')).not_to_have_value('')
+    expect(page.get_by_label('Urgent request')).to_be_checked()
+    expect(page.get_by_label('Location', exact=True)).to_have_value('Vaishali Nagar, Jaipur')
+    expect(page.get_by_label('Item details (optional)')).to_have_value('Washable')
+    page.get_by_label('Quantity', exact=True).fill('4')
+    description.fill('Three puppies urgently need washable bedding in Vaishali Nagar, Jaipur.')
+    expect(page.get_by_text('Review the suggested fields and confirm the location before continuing.')).to_be_visible()
+    expect(page.get_by_label('Quantity', exact=True)).to_have_value('4')
+    assert len(requests) == 2, requests
+    page.get_by_label('Item details (optional)').fill('Machine washable')
+    page.get_by_role('button', name='Vaishali Nagar, Jaipur, Rajasthan', exact=True).click()
+    page.get_by_label('Contact phone number (required)').fill('9876543210')
+    page.get_by_role('button', name='Review request', exact=True).click()
+    page.wait_for_url('**/review')
+    expect(page.get_by_text('Machine washable', exact=False)).to_be_visible()
+    page.close()
+
+
 def verify_smart_matching(browser):
     page = browser.new_page(viewport={'width': 1360, 'height': 900})
     tag = 'Winter bedding ' + uuid4().hex[:10]
@@ -341,6 +383,7 @@ if __name__ == '__main__':
         verify_city_exploration(browser)
         verify_layouts(browser.new_page())
         verify_delivery(browser)
+        verify_request_autofill(browser)
         verify_smart_matching(browser)
         verify_ngo_navigation(browser)
         verify_volunteering(browser)
