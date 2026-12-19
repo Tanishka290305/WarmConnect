@@ -202,7 +202,7 @@ def verify_ngo_navigation(browser):
     page = browser.new_page(viewport={'width': 1440, 'height': 900})
     fixture(page, 'ngo')
     pages = [('Donations', 'Donations'), ('Requests', 'Requests'),
-             ('Smart Matching', 'Smart Matching'), ('Community Impact', 'Community impact')]
+             ('Community Impact', 'Community impact')]
     shortcuts = [('Assistant', 'WarmConnect AI'), ('Chats', 'Chats'), ('Profile', 'Profile')]
     navigation = page.get_by_role('navigation', name='Main navigation')
     expect(navigation.get_by_role('link')).to_have_text([label for label, _ in pages])
@@ -214,12 +214,12 @@ def verify_ngo_navigation(browser):
     for label in ('Chats', 'Notifications', 'Profile'):
         header.get_by_role('link', name=label, exact=True).click()
         expect(page.get_by_role('heading', level=1, name=label, exact=True)).to_be_visible()
-    navigation.get_by_role('link', name='Smart Matching', exact=True).click()
+    navigation.get_by_role('link', name='Requests', exact=True).click()
     assistant = page.get_by_role('button', name='AI assistant', exact=True)
     expect(assistant).to_have_css('position', 'fixed')
     assistant.click()
     expect(page.get_by_role('dialog', name='WarmConnect AI')).to_be_visible()
-    expect(page.get_by_role('heading', level=1, name='Smart Matching')).to_be_visible()
+    expect(page.get_by_role('heading', level=1, name='Requests')).to_be_visible()
     page.get_by_role('button', name='Close assistant', exact=True).click()
     for hidden in ('/home', '/nearby', '/map', '/offer', '/donate', '/volunteer',
                    '/rewards', '/certificate', '/settings', '/opportunities', '/opportunities/new'):
@@ -249,8 +249,8 @@ def verify_volunteering(browser):
     end = (datetime.now().astimezone() + timedelta(days=1, hours=2)).isoformat()
     fixture(org, 'ngo')
     visit(org, '/ngo')
-    org.get_by_role('navigation', name='Main navigation').get_by_role('link', name='Smart Matching').click()
-    expect(org.get_by_role('heading', name='Blankets', exact=True)).to_be_visible()
+    org.get_by_role('navigation', name='Main navigation').get_by_role('link', name='Requests').click()
+    expect(org.get_by_role('heading', name='Requests', exact=True)).to_be_visible()
     activity = org.request.post(BASE + '/api/opportunities', headers={
         'Authorization': 'Bearer local-ngo', 'Idempotency-Key': uuid4().hex,
     }, data={'title': title, 'description': 'Collect winter supplies for local distribution.',
@@ -300,15 +300,10 @@ def verify_smart_matching(browser):
         post('offers', 'donor', {'location': location, 'contact': 'donor@example.invalid',
              'items': [{'name': 'Unused quilts', 'category': 'Blankets', 'quantity': qty}]})
     fixture(page, 'ngo')
-    visit(page, '/ngo/grouped-demand')
-    page.get_by_role('link').filter(has=page.get_by_role('heading',name='Blankets',exact=True)).click()
-    page.get_by_label('Search requests').fill(tag)
-    page.get_by_label('Priority',exact=True).select_option('urgent')
-    page.get_by_label('Date range').select_option('7')
-    page.get_by_label('Location',exact=True).select_option(area+', Jaipur')
-    page.get_by_role('button',name='List view').click()
-    expect(page.locator('.sm-requests article')).to_have_count(1)
-    page.get_by_role('link',name='Warm bedding needed in '+area,exact=False).click()
+    visit(page, '/ngo/requests')
+    page.locator('article').filter(has_text=area).get_by_role('link',name='View request',exact=False).click()
+    expect(page.get_by_text('Request status',exact=True)).to_be_visible()
+    expect(page.get_by_role('heading',name='Smart Matching',exact=True)).to_be_visible()
     page.get_by_role('button',name='Manual matching').click()
     page.get_by_label('Search donor locations or items').fill(area)
     checks = page.get_by_role('checkbox',name='Select Unused quilts')

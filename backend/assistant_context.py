@@ -329,7 +329,7 @@ class Retrieval:
         self.rows(activities, opportunity_summary, 'Organisation activity', lambda row: '/opportunities/' + row['id'], 3)
         groups = self.service.groups({})
         self.rows(groups, lambda row: compact(row, 'category area city outstanding requestCount forecastMinimum'),
-                  'Grouped demand', '/ngo/smart-matching', 3)
+                  'Grouped demand', '/ngo/requests', 3)
 
     def retrieve(self):
         self.guide()

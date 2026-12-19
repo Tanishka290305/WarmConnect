@@ -1,57 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { ArrowRight, Shirt, Layers, Utensils, Cross, Tent, PawPrint, Package, MapPin } from 'lucide-react';
+
+import { MapPin } from 'lucide-react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Art, Progress } from './shared';
-import { useRemote, useProfile, useAction, Status } from './live';
-import { SaveRequest, requestImage } from './live-ui';
-import type { Item, Need, Location, Organisation } from './api';
+import { Progress } from './shared';
+import { useRemote, useAction, Status } from './live';
+
+import type { Item, Need, Location } from './api';
 import './smart-matching.css';
 
-const base = '/ngo/smart-matching';
-const icons = {
-  Clothes: Shirt,
-  Blankets: Layers,
-  Food: Utensils,
-  Medical: Cross,
-  Shelter: Tent,
-  'Animal Support': PawPrint,
-  Other: Package,
-};
-type Category = keyof typeof icons;
-const categories = Object.keys(icons) as Category[];
-const slug = (s: string) => s.toLowerCase().replaceAll(' ', '-');
-function group(item: Item): Category {
-  if (item.category.startsWith('Animal')) return 'Animal Support';
-  if (item.category.startsWith('Medical')) return 'Medical';
-  return categories.find((c) => c === item.category) || 'Other';
-}
-type RequestRow = Need & { createdAt: string };
 type Donor = {
   id: string;
   name: string;
   location: Location;
   available: number;
+  donorName?: string;
   distance: number | null;
   score: number | null;
   reason: string;
 };
 const loc = (l: Location) => [l.area, l.city].filter(Boolean).join(', ');
-const sum = (items: Item[], key: 'total' | 'delivered' | 'outstanding') =>
-  items.reduce((n, i) => n + i[key], 0);
-function Stats({ labels, values }: { labels: string[]; values: number[] }) {
-  return (
-    <div className="sm-stats">
-      {labels.map((l, i) => (
-        <div key={l}>
-          <strong>{values[i]}</strong>
-          <span>{l}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
 function Loading({ loading, error }: { loading?: boolean; error?: string }) {
   return loading ? (
     <div className="sm-loading" role="status">
@@ -61,212 +29,8 @@ function Loading({ loading, error }: { loading?: boolean; error?: string }) {
     <Status error={error} />
   );
 }
-export default function SmartMatching() {
-  const { category, requestId } = useParams();
-  const rows = useRemote<RequestRow[]>('/smart-matching');
-  const orgId = useProfile().data?.organisationId;
-  const orgs = useRemote<(Organisation & { verified?: boolean })[]>('/organisations');
-  const org = orgs.data?.find((o) => o.id === orgId);
-  const cat = categories.find((c) => slug(c) === category);
-  const data = rows.data || [];
-  const need = data.find((n) => n.id === requestId);
-  const CategoryIcon = cat ? icons[cat] : null;
-  const filtered = (c: Category) => data.filter((n) => n.items.some((i) => group(i) === c));
-  const pending = data.filter((n) => !n.fulfilled);
-  return (
-    <section className="sm">
-      {category && (
-        <nav aria-label="Breadcrumb">
-          <Link to={base}>Smart Matching</Link>
-          {cat && (
-            <>
-              {' '}
-              / <Link to={base + '/' + slug(cat)}>{cat}</Link>
-            </>
-          )}
-          {requestId && ' / Request'}
-        </nav>
-      )}
-      <h1>
-        {CategoryIcon && !requestId && <CategoryIcon className="sm-icon" />}
-        {cat && !requestId ? cat : 'Smart Matching'}
-        <em aria-hidden="true">.</em>
-      </h1>
-      <p className="sm-sub">
-        {requestId
-          ? 'Find the most suitable donors for this community request.'
-          : cat
-            ? 'All ' + cat.toLowerCase() + ' requests from the community.'
-            : 'Connect community needs with nearby donors through intelligent AI-powered matching.'}
-      </p>
-      <Loading {...rows} />
-      {rows.data &&
-        (category && !cat ? (
-          <p>Category unavailable.</p>
-        ) : requestId ? (
-          need && cat && need.items.some((i) => group(i) === cat) ? (
-            <Detail key={need.id + cat} need={need} cat={cat} />
-          ) : (
-            <p>This request is unavailable.</p>
-          )
-        ) : cat ? (
-          <Listing key={cat} cat={cat} rows={filtered(cat)} />
-        ) : (
-          <>
-            <Status error={orgs.error} />
-            {org && (
-              <div className="ngo-hero">
-                <div>
-                  <small>{org.verified ? 'VERIFIED ORGANISATION' : 'REGISTERED ORGANISATION'}</small>
-                  <h2>{org.name}</h2>
-                  <p>{org.description || [org.type, org.city].filter(Boolean).join(' · ')}</p>
-                </div>
-                <Art name="ngo-van" />
-              </div>
-            )}
-            <Stats
-              labels={['Community requests', 'Pending requests', 'High priority', 'Fulfilled requests']}
-              values={[
-                data.length,
-                pending.length,
-                pending.filter((n) => n.priority === 'high' || n.urgent).length,
-                data.length - pending.length,
-              ]}
-            />
-            <div className="sm-categories">
-              {categories.map((c) => {
-                const list = filtered(c),
-                  outstanding = sum(
-                    list.flatMap((n) => n.items.filter((i) => group(i) === c)),
-                    'outstanding',
-                  );
-                const demand = list.some(
-                  (n) => n.urgent && n.items.some((i) => group(i) === c && i.outstanding),
-                )
-                  ? 'Urgent'
-                  : outstanding >= 25 || list.filter((n) => !n.fulfilled).length >= 10
-                    ? 'High Demand'
-                    : 'Normal';
-                const Icon = icons[c];
-                return (
-                  <Link key={c} to={base + '/' + slug(c)}>
-                    <Icon className="sm-icon" />
-                    <div>
-                      <h2>{c}</h2>
-                      <p>
-                        {list.length} requests · {outstanding} items needed
-                      </p>
-                      <small className={'sm-tag sm-' + slug(demand)}>{demand}</small>
-                    </div>
-                    <ArrowRight size={18} />
-                  </Link>
-                );
-              })}
-            </div>
-          </>
-        ))}
-    </section>
-  );
-}
-function Listing({ cat, rows }: { cat: Category; rows: RequestRow[] }) {
-  const [q, search] = useState(''),
-    [area, setArea] = useState(''),
-    [priority, setPriority] = useState(''),
-    [days, setDays] = useState(''),
-    [list, setList] = useState(false);
-  const items = (n: Need) => n.items.filter((i) => group(i) === cat);
-  const fulfilled = rows.filter((n) => items(n).every((i) => i.delivered === i.total)).length;
-  const shown = rows.filter(
-    (n) =>
-      (!area || loc(n.location) === area) &&
-      (!priority || n.priority === priority) &&
-      (!days || Date.now() - Date.parse(n.createdAt) <= Number(days) * 86400000) &&
-      (
-        loc(n.location) +
-        ' ' +
-        n.description +
-        ' ' +
-        items(n)
-          .map((i) => i.name)
-          .join(' ')
-      )
-        .toLowerCase()
-        .includes(q.toLowerCase()),
-  );
-  return (
-    <>
-      <Stats
-        labels={['Total requests', 'Quantity needed', 'Pending requests', 'Fulfilled requests']}
-        values={[rows.length, sum(rows.flatMap(items), 'outstanding'), rows.length - fulfilled, fulfilled]}
-      />
-      <div className="sm-tools">
-        <input
-          aria-label="Search requests"
-          placeholder="Search location or keyword"
-          value={q}
-          onChange={(e) => search(e.target.value)}
-        />
-        <select aria-label="Location" value={area} onChange={(e) => setArea(e.target.value)}>
-          <option value="">All locations</option>
-          {[...new Set(rows.map((n) => loc(n.location)))].map((l) => (
-            <option key={l}>{l}</option>
-          ))}
-        </select>
-        <select aria-label="Priority" value={priority} onChange={(e) => setPriority(e.target.value)}>
-          <option value="">All priorities</option>
-          {['urgent', 'high', 'normal'].map((p) => (
-            <option key={p}>{p}</option>
-          ))}
-        </select>
-        <select aria-label="Date range" value={days} onChange={(e) => setDays(e.target.value)}>
-          <option value="">All dates</option>
-          {[7, 30, 90].map((d) => (
-            <option key={d} value={d}>
-              Last {d} days
-            </option>
-          ))}
-        </select>
-        <button onClick={() => setList(!list)}>{list ? 'Grid view' : 'List view'}</button>
-      </div>
-      <div className={'sm-requests ' + (list ? 'list' : '')}>
-        {shown.map((n) => {
-          const lines = items(n),
-            total = sum(lines, 'total'),
-            done = sum(lines, 'delivered');
-          return (
-            <article className="need-card" key={n.id}>
-              <Link to={base + '/' + slug(cat) + '/' + n.id}>
-                <Art name={requestImage(n)} />
-                <div>
-                  <small>
-                    {cat} · {n.priority || 'normal'} priority
-                  </small>
-                  <h3>
-                    {lines.map((i) => i.name).join(', ')} needed in {n.location.area}
-                  </h3>
-                  <p>{loc(n.location)}</p>
-                  <Progress done={done} total={total} />
-                  <p>
-                    {done}/{total} delivered · {sum(lines, 'outstanding')} open
-                  </p>
-                  <small>
-                    {done === total
-                      ? 'Fulfilled'
-                      : lines.map((i) => i.status.replaceAll('_', ' ')).join(' · ')}
-                  </small>
-                </div>
-              </Link>
-              <SaveRequest id={n.id} className="save" />
-            </article>
-          );
-        })}
-      </div>
-      {!shown.length && <p className="notice">No requests match these filters.</p>}
-    </>
-  );
-}
-function Detail({ need, cat }: { need: Need; cat: Category }) {
-  const lines = need.items.filter((i) => group(i) === cat);
+export default function SmartMatching({ need }: { need: Need }) {
+  const lines = need.items;
   const [id, setId] = useState(lines.find((i) => i.outstanding)?.id || lines[0].id);
   const item = lines.find((i) => i.id === id)!;
   return (
@@ -371,7 +135,7 @@ function Matcher({ need, item }: { need: Need; item: Item }) {
       </div>
       {success && (
         <p role="status" className="notice">
-          {success} <Link to={'/requests/'+need.id}>View request →</Link>
+          {success}
         </p>
       )}
       <Loading {...result} />
@@ -482,10 +246,10 @@ function Selection({
             />
             <button className="sm-info" onClick={() => highlight(o.id)}>
               <strong>
-                {o.location.area} · {o.name}
+                {o.donorName || 'Donor'} · {o.name}
               </strong>
               <small>
-                {o.available} available ·{' '}
+                {[o.location.address, loc(o.location)].filter(Boolean).join(', ')} · {o.available} available ·{' '}
                 {o.distance === null ? 'Location unavailable' : o.distance + ' km away'}
               </small>
               {o.score !== null && <b>AI match {o.score}%</b>}

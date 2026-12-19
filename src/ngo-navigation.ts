@@ -1,10 +1,9 @@
 import {matchPath} from 'react-router-dom';
-import {Gift,ClipboardList,UserRound,MessageCircle,Sparkles,Layers,Heart} from 'lucide-react';
+import {Gift,ClipboardList,UserRound,MessageCircle,Sparkles,Heart} from 'lucide-react';
 
 export const ngoNav=[
   ['Donations','/ngo',Gift],
   ['Requests','/ngo/requests',ClipboardList],
-  ['Smart Matching','/ngo/smart-matching',Layers],
   ['Community Impact','/impact',Heart],
 ] as const;
 

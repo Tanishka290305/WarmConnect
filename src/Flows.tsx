@@ -1,3 +1,4 @@
+import SmartMatching from './SmartMatching';
 import PlaceSearch from './PlaceSearch';
 import {useEffect,useState} from 'react';
 import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
@@ -329,11 +330,16 @@ export function Detail(){
   const {signedIn}=useLive();
   const result=useRemote<Need>(id?'/requests/'+encodeURIComponent(id):null);
   const {data:profile}=useProfile();
-  const action=useAction();
   const [params,setParams]=useSearchParams();
   const editing=params.get('edit')==='true';
   const need=result.data;
+  const ngo=profile?.organisationId;
+  const canMatch=ngo&&need&&(!need.organisationId||need.organisationId===ngo);
+  const requestStatus=need?.fulfilled?'Fulfilled':need?.items.some(i=>i.delivered)?'Partially delivered':
+    need?.items.every(i=>!i.outstanding)?'Fully reserved':need?.items.some(i=>i.reserved)?'Partially reserved':'Open';
   return <><Heading title="Request details" back={profile?.organisationId?'/ngo/requests':'/nearby'}/><Status {...result}/>
+    {need&&ngo&&<div className="panel line"><strong>Request status</strong><span>{requestStatus}</span><span>{need.priority||'normal'} priority</span>{canMatch&&need.items.some(i=>i.outstanding>0)&&<a className="btn" href="#smart-matching">Find nearby donors</a>}</div>}
+    {need&&ngo&&<NgoRequestAssignments requestId={need.id} open={params.get('view')==='status'} accepted={!!need.organisationId} canAccept={!!canMatch&&!need.organisationId&&!need.fulfilled}/>}
     {need&&<div className="split"><PhotoPanel image={requestImage(need)} title={requestTitle(need)} sub={formatLocation(need.location)}/><div className="panel stack">
       <div className="line"><span className="pill">{need.urgent?'Urgent':need.items[0]?.category}</span><SaveRequest id={need.id}/></div>
       <p>{need.description}</p>
@@ -345,14 +351,15 @@ export function Detail(){
         <Progress done={item.delivered} total={item.total}/>
         <div className="fact">{item.delivered} of {item.total} delivered · {item.reserved} pledged<b>{item.outstanding} available</b></div>
       </div>)}
-      {need.items.some(item=>item.outstanding>0)&&<><small>Coordinate with the reporter before you travel.</small><CTA to={'/pledge/'+need.id}>Help</CTA></>}
+      {!ngo&&need.items.some(item=>item.outstanding>0)&&<><small>Coordinate with the reporter before you travel.</small><CTA to={'/pledge/'+need.id}>Help</CTA></>}
       {(need.mine||(profile?.organisationId&&profile.organisationId===need.organisationId))&&<Link className="inline" to={'/requests/'+need.id+'/coordination'}>View coordination details</Link>}
-      {profile?.organisationId&&!need.organisationId&&<button className="btn secondary" disabled={action.pending} onClick={()=>void action.run('/requests/'+need.id+'/adopt','POST',{})}>Coordinate this request</button>}
+
       {need.mine&&(!editing?<button className="btn secondary" onClick={()=>setParams({edit:'true'})}>Edit request</button>:
         <EditRequest key={need.id} need={need} close={()=>setParams({})}/>)}
-      <Status error={action.error}/>
+
     </div></div>}
-    {need&&profile?.organisationId&&<NgoRequestAssignments requestId={need.id}/>}
+    {canMatch&&<section id="smart-matching" className="sm stack"><h2>Smart Matching</h2><SmartMatching key={need.id} need={need}/></section>}
+
   </>;
 }
 
@@ -615,16 +622,50 @@ function CommitmentPanel({allocation}:{allocation:Allocation}){
   </div></div>}</>;
 }
 
-function NgoRequestAssignments({requestId}:{requestId:string}){
+function NgoRequestAssignments({requestId,open,accepted,canAccept}:{requestId:string;open:boolean;accepted:boolean;canAccept:boolean}){
+  const action=useAction();
   const result=useRemote<Allocation[]>('/allocations?requestId='+encodeURIComponent(requestId));
-  const allocations=result.data?.filter(item=>item.requestId===requestId&&(item.coordinator||item.mine))||[];
-  return <><Status {...result}/>{allocations.length>0&&<section className="panel stack request-assignments">
-    <h2>Request assignments</h2>
-    {allocations.map(allocation=><div className="stack" key={allocation.id}>
-      <div className="fact"><b>{allocation.quantity} {allocation.item?.name}</b><span>{allocation.status.replaceAll('_',' ')}</span></div>
-      <ContributionActions allocation={allocation}/>
-    </div>)}
-  </section>}</>;
+  const allocations=result.data?.filter(item=>item.coordinator||item.mine)||[];
+  return <details key={requestId+String(open)} open={open} className="panel request-assignments">
+    <summary><strong>View status · Request timeline</strong></summary>
+    <div className="stack">
+      <p>Request submitted · {accepted?'Accepted for coordination':'Awaiting NGO acceptance'}</p>
+      {canAccept&&<button className="btn" disabled={action.pending} onClick={()=>void action.run('/requests/'+requestId+'/adopt','POST',{})}>Accept request</button>}
+      <Status loading={result.loading} error={action.error||result.error}/>
+      {result.data&&!allocations.length&&<p>No assignments to track yet.</p>}
+      {allocations.map(allocation=><AssignmentTimeline key={allocation.id} allocation={allocation}/>)}
+    </div>
+  </details>;
+}
+
+function AssignmentTimeline({allocation:a}:{allocation:Allocation}){
+  const action=useAction();
+  const collection=a.collectionStatus;
+  const dropOff=a.collectionMethod==='drop_off';
+  const scheduled=collection==='scheduled';
+  const collected=collection==='collected'||collection==='delivered';
+  const cancelled=a.status==='cancelled';
+  const steps=[
+    {label:'Supplies reserved',done:true},
+    ...(collection?[{label:dropOff?'Drop-off arranged':'Pickup arranged',done:scheduled||collected},
+      {label:dropOff?'Drop-off received':'Picked up',done:collected}]:[]),
+    {label:'Delivery submitted',done:a.pending>0||a.delivered===a.quantity},
+    {label:'Delivery confirmed',done:a.delivered===a.quantity},
+  ];
+  const next=steps.findIndex(step=>!step.done);
+  return <article className="stack assignment-tracker">
+    <h3>{a.quantity} {a.item?.name||'items'}</h3>
+    <ol aria-label="Assignment timeline">{steps.map((step,i)=><li key={step.label}
+      aria-current={!cancelled&&i===next?'step':undefined} className={step.done?'complete':''}>
+      <span aria-hidden="true">{step.done?'✓':i+1}</span>{step.label}</li>)}</ol>
+    {cancelled&&<p>Remaining pledge cancelled · {a.delivered} delivered.</p>}
+    {!cancelled&&collection&&!collected&&a.coordinator&&a.offerId&&
+      <button className="btn" disabled={action.pending} onClick={()=>void action.run('/offers/'+a.offerId,'PATCH',{status:scheduled?'collected':'scheduled'})}>
+        {scheduled?(dropOff?'Mark drop-off received':'Mark picked up'):(dropOff?'Arrange drop-off':'Arrange pickup')}</button>}
+    {collection&&a.offerId&&<Link className="inline" to={'/pickup?offer='+a.offerId}>Collection details</Link>}
+    <Status error={action.error}/>
+    {!cancelled&&<ContributionActions allocation={a}/>}
+  </article>;
 }
 
 function ContributionActions({allocation}:{allocation:Allocation}){
@@ -664,7 +705,7 @@ export function Ngo({section}:{section:'Donations'|'Requests'}){
     {organisation&&<><div className="ngo-hero"><div><span className="kicker">VERIFIED ORGANISATION</span><h2>{name}</h2><p>Community collections and deliveries</p></div><Art name="ngo-van"/></div>
       {section==='Requests'&&<div className="toolbar"><Link className="btn" to="/request">Publish an organisation need</Link><Link className="btn" to="/my-requests">My requests</Link></div>}
       <Status loading={offers.loading||requests.loading} error={offers.error||requests.error||orgResult.error}/>
-      {section==='Requests'?<div className="cards">{requests.data?.map(need=><LiveNeedCard key={need.id} need={need}/>)}{requests.data?.length===0&&<p>No open requests.</p>}</div>:
+      {section==='Requests'?<div className="cards">{requests.data?.map(need=><LiveNeedCard key={need.id} need={need} showStatus/>)}{requests.data?.length===0&&<p>No open requests.</p>}</div>:
         <div className="split"><section className="panel stack"><h2>Available for pickup</h2>
           {pickups?.map(offer=><DonationRow key={offer.id} offer={offer} to={'/pickup?offer='+offer.id}/>)}
           {pickups?.length===0&&<p>No pickup offers to show.</p>}
@@ -725,7 +766,7 @@ export function Distribution(){
     <Status loading={offer.loading||matches.loading} error={offer.error||matches.error}/>
     {offer.data&&<div className="stack">
       <DistributionDonation offer={offer.data}/>
-      {profile?.organisationId&&<section className="panel stack"><DonationLifecycle status={offer.data.status}/>{offer.data.status==='collected'&&offer.data.available>0&&<CTA to="/ngo/smart-matching">Assign supplies to requests</CTA>}</section>}
+      {profile?.organisationId&&<section className="panel stack"><DonationLifecycle status={offer.data.status}/>{offer.data.status==='collected'&&offer.data.available>0&&<CTA to="/ngo/requests">Assign supplies to requests</CTA>}</section>}
       {!profile?.organisationId&&matches.data&&<MatchPlan key={offer.data.id} offer={offer.data} matches={matches.data}/>}
     </div>}
   </>;

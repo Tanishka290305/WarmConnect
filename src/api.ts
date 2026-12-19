@@ -165,6 +165,8 @@ export type Match = {
 
 export type Allocation = {
   matchType?: string;
+  collectionStatus?: string | null;
+  collectionMethod?: string | null;
   item?: {id:string; name:string; category:string; total:number; delivered:number; outstanding:number};
   location?: Location;
   id: string;

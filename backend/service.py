@@ -668,6 +668,8 @@ class Community:
                          'delivered': item['delivered'], 'outstanding': item['outstanding']},
                 'location': public_location(request['location']),
                 'mine': donor, 'reporter': reporter, 'coordinator': organisation,
+                'collectionStatus': offer['status'] if pickup and organisation else None,
+                'collectionMethod': offer['delivery'] if pickup and organisation else None,
                 'canSubmit': bool(can_submit and available and not allocation['pending'] and
                                   (not pickup or (offer['status'] == 'collected' and allocation['received']))),
                 'canConfirm': bool((reporter or (organisation and allocation.get('submittedBy') != self.user_id()))

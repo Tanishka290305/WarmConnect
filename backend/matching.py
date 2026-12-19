@@ -1,4 +1,4 @@
-﻿"""Request-first matching for organisation collection and distribution."""
+"""Request-first matching for organisation collection and distribution."""
 import os
 from datetime import datetime, timezone
 
@@ -94,8 +94,12 @@ def candidates(service, item_id, query):
         signals = [match[0] if match else 0, 1, 0 if km is None else 1/(1+km/5),
                    min(1,float(offer['available']/item['outstanding'])),
                    1 if offer['status']=='collected' else (0.3 if request.get('urgent') else 0.6)]
-        result.append({'id':offer['id'], 'name':offer['name'], 'available':offer['available'],
-                       'location':public_location(offer['location']) if km is not None else {'area':offer['location']['area']},
+        location = public_location(offer['location']) if km is not None else {'area':offer['location']['area'], 'city':offer['location'].get('city','')}
+        if offer['organisationId'] == org and offer['location'].get('address'):
+            location['address'] = offer['location']['address']
+        donor = service.store.get('profile#' + offer['donorId']) or {}
+        result.append({'donorName':donor.get('name') or 'Community donor', 'id':offer['id'], 'name':offer['name'], 'available':offer['available'],
+                       'location':location,
                        'distance':None if km is None else round(km,2), 'reason':match[1] if match else offer.get('specifications',''),
                        'score':round(100*sum(w*s for w,s in zip(weights, signals))/sum(weights)) if match else None})
     return {'offers':sorted(result,key=lambda o: -(o['score'] or 0)), 'more':len(rows)>page*12}
