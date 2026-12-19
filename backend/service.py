@@ -9,7 +9,7 @@ from .domain import (MAX_ITEMS, Problem, category, coordinates, distance, intege
 from .storage import WriteConflict, json_value
 from .insights import grouping, impact
 from .weather import Weather, exposure, priority
-from . import media
+from .import media
 
 
 class Community:

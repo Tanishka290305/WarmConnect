@@ -195,11 +195,12 @@ Resources:
       FunctionName: !Sub '${AWS::StackName}-core'
       CodeUri: ../.aws-sam/warmconnect-code.zip
       Handler: backend.http.core_handler
-      Timeout: 12
+      Timeout: 27
       Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AWS::StackName}-core'
       Environment:
         Variables:
           WARMCONNECT_TABLE: !Ref CommunityTable
+          WARMCONNECT_BEDROCK_MODEL_ID: !Ref BedrockModelId
           WARMCONNECT_WEATHER_ENABLED: '1'
           WARMCONNECT_MEDIA_BUCKET: !If [HasMedia, !Ref MediaBucket, !Ref 'AWS::NoValue']
           WARMCONNECT_VOICE_STREAMING: !If [HasVoice, '1', '0']
@@ -275,7 +276,7 @@ Resources:
       IntegrationMethod: POST
       IntegrationUri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${CoreFunction.Arn}/invocations'
       PayloadFormatVersion: '2.0'
-      TimeoutInMillis: 14000
+      TimeoutInMillis: 29000
 
   AiIntegration:
     Type: AWS::ApiGatewayV2::Integration

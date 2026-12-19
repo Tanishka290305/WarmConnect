@@ -20,6 +20,12 @@
         "logs:PutLogEvents"
       ],
       "Resource": "arn:aws:logs:ap-south-1:ACCOUNT_ID:log-group:/aws/lambda/warmconnect-dev-core:log-stream:*"
+    },
+    {
+      "Sid": "InvokeConfiguredInRegionModel",
+      "Effect": "Allow",
+      "Action": "bedrock:InvokeModel",
+      "Resource": "arn:aws:bedrock:ap-south-1::foundation-model/BEDROCK_MODEL_ID"
     }
   ]
 }

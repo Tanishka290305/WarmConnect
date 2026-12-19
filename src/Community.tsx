@@ -372,6 +372,7 @@ export function Notifications(){
   const [error,setError]=useState('');
   const [read,setRead]=useState(false);
   const unread=conversations.data?.filter(row=>row.unread)||[];
+  const matches=allocations.data?.filter(row=>row.matchType && row.status==='reserved' && (row.mine||row.coordinator))||[];
   const deliveries=allocations.data?.filter(row=>row.canConfirm&&row.pending>0)||[];
   async function markRead(){
     setError('');
@@ -386,10 +387,11 @@ export function Notifications(){
     {signedIn&&<><div className="line"><h2>Activity</h2>
       <button className="inline" disabled={unread.length===0} onClick={()=>void markRead()}>{read&&!unread.length?'Messages read':'Mark messages read'}</button></div>
       <Status loading={allocations.loading||conversations.loading} error={error||allocations.error||conversations.error}/>
+      {matches.map(row=><Row key={row.id} to={'/commitment?allocation='+row.id} title={row.quantity+' '+row.item?.name+' reserved'} detail="Smart Matching assignment"/>)}
       {deliveries.map(row=><Row key={row.id} to={'/confirm?allocation='+row.id} title={row.pending+' items awaiting confirmation'} detail={row.item?.name}/>)}
       {unread.map(row=><Row key={row.id} to={'/chats/'+row.id} title={'New message in chat with '+row.title} detail={row.lastMessage}/>)}
       {Boolean(rewards.data?.badges.length)&&<Row to="/rewards" title="View your earned badges"/>}
-      {!deliveries.length&&!unread.length&&!rewards.data?.badges.length&&<p>No new activity.</p>}</>}
+      {!matches.length&&!deliveries.length&&!unread.length&&!rewards.data?.badges.length&&<p>No new activity.</p>}</>}
   </section></>;
 }
 export function Settings(){

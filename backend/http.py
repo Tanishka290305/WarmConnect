@@ -84,7 +84,9 @@ def store():
 
 
 def routes(method, path, params, service, data, token):
+    from . import matching
     request_routes = {
+        ('GET', '/smart-matching'): lambda: matching.overview(service),
         ('GET', '/requests'): lambda: service.requests(params),
         ('GET', '/requests/nearby'): lambda: service.nearby_requests(params),
         ('GET', '/profile/requests'): lambda: service.requests({**params, 'mine': 'true'}),
@@ -111,6 +113,8 @@ def routes(method, path, params, service, data, token):
     if (method, path) in request_routes:
         return (201 if method == 'POST' else 200), request_routes[method, path]()
     patterns = (
+        ('GET', f'/smart-matching/{IDENTIFIER}', lambda identifier: matching.candidates(service, identifier, params)),
+        ('POST', f'/smart-matching/{IDENTIFIER}', lambda identifier: matching.confirm(service, identifier, data, token)),
         ('GET', f'/requests/{IDENTIFIER}', service.get_request),
         ('PATCH', f'/requests/{IDENTIFIER}', lambda identifier: service.edit_request(identifier, data, token)),
         ('POST', f'/requests/{IDENTIFIER}/adopt', lambda identifier: service.adopt(identifier, data, token)),

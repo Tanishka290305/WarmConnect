@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {Link,NavLink,Navigate,Outlet,Route,Routes,useLocation,useNavigate} from 'react-router-dom';
 import {ArrowRight,ArrowUpRight,Bell,Compass,Heart,Home,MapPin,Menu,MessageCircle,Sparkles,UserRound,X,Sun,ArrowLeft,LogOut} from 'lucide-react';
+import SmartMatching from './SmartMatching';
 import {Art,Brand,Store} from './shared';
 import {RequestForm,Review,Discover,Detail,Offer,Donate,Track,Contribution,Commitment,Ngo,Pickup,Distribution,Coordination} from './Flows';
 import {Assistant,VoiceUpdate,Chats,Conversation,MyRequests,Confirm,Impact,Rewards,Certificate,Profile,Notifications,Settings} from './Community';
@@ -93,7 +94,7 @@ function Site(){const {pathname,search,state}=useLocation();const {assistantPage
 <Route path="/nearby" element={<Discover/>}/><Route path="/map" element={<Discover map/>}/><Route path="/requests/:id" element={<Detail/>}/><Route path="/requests/:id/coordination" element={<Coordination/>}/>
 <Route path="/offer" element={<Offer/>}/><Route path="/donate" element={<Donate/>}/><Route path="/donations/track" element={<Track/>}/>
 <Route path="/volunteer" element={<Discover volunteer key="volunteer"/>}/><Route path="/pledge/:id" element={<Contribution/>}/><Route path="/commitment" element={<Commitment/>}/>
-<Route element={<OrganisationOnly/>}><Route path="/ngo" element={<Ngo section="Donations"/>}/><Route path="/ngo/requests" element={<Ngo section="Requests"/>}/><Route path="/ngo/grouped-demand" element={<Ngo section="Grouped Demand"/>}/><Route path="/pickup" element={<Pickup/>}/><Route path="/opportunities/new" element={<CreateOpportunity/>}/></Route><Route path="/distribution" element={<Distribution/>}/>
+<Route element={<OrganisationOnly/>}><Route path="/ngo" element={<Ngo section="Donations"/>}/><Route path="/ngo/requests" element={<Ngo section="Requests"/>}/><Route path="/ngo/smart-matching/:category?/:requestId?" element={<SmartMatching/>}/><Route path="/ngo/grouped-demand" element={<Navigate to="/ngo/smart-matching" replace/>}/><Route path="/pickup" element={<Pickup/>}/><Route path="/opportunities/new" element={<CreateOpportunity/>}/></Route><Route path="/distribution" element={<Distribution/>}/>
 <Route path="/ai" element={<Assistant/>}/><Route path="/ai/update" element={<VoiceUpdate/>}/><Route path="/chats/:who" element={<Conversation/>}/>
 <Route path="/chats" element={<Chats/>}/><Route path="/my-requests" element={<MyRequests/>}/><Route path="/confirm" element={<Confirm/>}/>
 <Route path="/impact" element={<Impact/>}/><Route path="/rewards" element={<Rewards/>}/><Route path="/certificate" element={<Certificate/>}/>

@@ -569,16 +569,15 @@ function CommitmentPanel({allocation}:{allocation:Allocation}){
   </div></div>}</>;
 }
 
-export function Ngo({section}:{section:'Donations'|'Requests'|'Grouped Demand'}){
+export function Ngo({section}:{section:'Donations'|'Requests'}){
   const {signedIn}=useLive();
   const profile=useProfile();
   const organisation=profile.data?.organisationId;
   const orgResult=useRemote<{id:string;name:string}[]>(organisation?'/organisations':null);
   const name=orgResult.data?.find(org=>org.id===organisation)?.name||'Organisation';
-  useAssistantPageContext(section==='Donations'?'/ngo':section==='Requests'?'/ngo/requests':'/ngo/grouped-demand');
+  useAssistantPageContext(section==='Donations'?'/ngo':'/ngo/requests');
   const offers=useRemote<Offer[]>(organisation&&section==='Donations'?'/offers':null);
   const requests=useRemote<Need[]>(organisation&&section==='Requests'?'/requests':null);
-  const groups=useRemote<DemandGroup[]>(organisation&&section==='Grouped Demand'?'/groups':null);
   const pickups=offers.data?.filter(offer=>offer.delivery!=='personal'&&offer.status!=='collected'&&offer.status!=='delivered');
   const inventory=offers.data?.filter(offer=>offer.organisationId===organisation&&offer.status==='collected');
   return <><Heading title={section} sub={organisation?name:undefined} back={false}/><Status {...profile}/>
@@ -587,13 +586,8 @@ export function Ngo({section}:{section:'Donations'|'Requests'|'Grouped Demand'})
     {organisation&&<><div className="ngo-hero"><div><span className="kicker">VERIFIED ORGANISATION</span><h2>{name}</h2><p>Community collections and deliveries</p></div><Art name="ngo-van"/></div>
       {section==='Donations'&&<div className="toolbar"><Link className="inline" to="/commitment">Active assistance</Link></div>}
       {section==='Requests'&&<div className="toolbar"><Link className="btn" to="/request">Publish an organisation need</Link><Link className="btn" to="/my-requests">My requests</Link></div>}
-      <Status loading={offers.loading||requests.loading||groups.loading} error={offers.error||requests.error||groups.error||orgResult.error}/>
+      <Status loading={offers.loading||requests.loading} error={offers.error||requests.error||orgResult.error}/>
       {section==='Requests'?<div className="cards">{requests.data?.map(need=><LiveNeedCard key={need.id} need={need}/>)}</div>:
-        section==='Grouped Demand'?<div className="cards">{groups.data?.map(group=><article key={group.id} className="panel stack">
-          <h2>{group.category} · {group.area}</h2><p>{group.outstanding} available to pledge across {group.requestCount} requests within {group.radius} km.</p>
-          {group.forecastMinimum!==null&&<p>Overnight forecast: {group.forecastMinimum}°C. <a href="https://open-meteo.com/">Weather by Open-Meteo</a></p>}
-          {group.requestIds.map((id,index)=><Row key={id} title={'View request '+(index+1)} to={'/requests/'+id}/>)}
-        </article>)}{groups.data?.length===0&&<p>No outstanding demand in this area.</p>}</div>:
         <div className="split"><section className="panel stack"><h2>Available for pickup</h2>
           {pickups?.map(offer=><div className="line" key={offer.id}><Art name="pickup" className="thumb"/><Row title={offer.available+' '+offer.name.toLowerCase()} detail={offer.location.area+' · '+offer.status} to={'/pickup?offer='+offer.id}/></div>)}
           {pickups?.length===0&&<p>No pickup offers to show.</p>}
