@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {Link,NavLink,Navigate,Outlet,Route,Routes,useParams,useLocation,useNavigate} from 'react-router-dom';
-import {ArrowRight,ArrowUpRight,Bell,Compass,Heart,Home,MapPin,MessageCircle,Sparkles,UserRound,X,Sun} from 'lucide-react';
+import {ArrowRight,ArrowUpRight,Bell,Compass,Home,MessageCircle,Sparkles,UserRound,X,Sun} from 'lucide-react';
 
 import {Art,Brand,Store} from './shared';
 import {RequestForm,Review,Discover,Detail,Offer,Donate,Track,Contribution,Commitment,Ngo,Pickup,Distribution,Coordination} from './Flows';
@@ -18,7 +18,7 @@ import {citiesByState,stateForCity} from './india-locations';
 import './home.css';
 
 const nav=[['Home','/home',Home],['Nearby','/nearby',Compass],['Assistant','/ai',Sparkles],['Chats','/chats',MessageCircle],['Profile','/profile',UserRound]] as const;
-const actions=[['Request help','For yourself or someone else','blanket','/request'],['Offer help','Give winter essentials','offer','/offer']];
+const actions=[['Request help','For yourself or others','blanket','/request'],['Offer help','Donate or volunteer','offer','/offer']];
 function Header({ngo}:{ngo:boolean}){
   const {data:profile}=useProfile();
   const links=[['Nearby requests','/nearby'],['Community impact','/impact']];
@@ -43,48 +43,49 @@ function Dashboard({intro=false}:{intro?:boolean}){
   const center=useCityCenter(city,radius!==undefined&&!selected);
   const nearby=useNearby(city,radius,selected||center?.point);
   const impact=useRemote<ImpactData>('/impact');
-  const requests=nearby.data?.slice(0,2);
+  const requests=nearby.data?.slice(0,3);
 
   return <div className="home-screen">
-    <section className="hero" aria-labelledby="home-title">
-      <div className="hero-copy">
-        <h1 id="home-title">Share warmth<span className="dot">.</span><br/><em>Spread kindness.</em></h1>
-        <p>Find help or lend a hand to people and animals in your neighbourhood this winter.</p>
-        {intro&&<div className="hero-links"><Link className="btn" to="/signin">Get started <ArrowRight size={18}/></Link></div>}
-      </div>
-      <figure className="hero-scene"><div className="scene-sun"/><Art name="scene" alt="Neighbours sharing blankets in front of Jaipur’s Hawa Mahal"/>
-        <figcaption><span><MapPin size={13}/> JAIPUR, INDIA</span><Heart size={15}/></figcaption>
-      </figure>
-    </section>
-
-    <section className="ways">
-      <div className="section-title"><h2>Ways to help</h2><Sun size={22}/></div>
-      <nav className="actions" aria-label="Ways to help">{actions.map(([title,sub,img,path])=><Link key={title} to={path}>
-        <Art name={img}/><span><b>{title}</b><small>{sub}</small></span><ArrowUpRight size={16} aria-hidden="true"/>
-      </Link>)}
-      </nav>
-    </section>
-
-    <section className="home-nearby" aria-labelledby="home-nearby-title">
-      <div className="section-title">
-        <div><span className="kicker"><i/> {city||'IN YOUR AREA'}</span><h2 id="home-nearby-title">Nearby requests</h2></div>
-        <div className="nearby-tools">
-          {city&&<NearbyRadiusSelect value={radius} set={value=>setRadius(value??'city')}/>}
-          <Link className="inline" to={radius===undefined?'/nearby':'/nearby?radius='+radius}>View all <ArrowRight size={16}/></Link>
-        </div>
-      </div>
+    <div className="home-location">
       {!loading&&<PlaceSearch label="Explore location" selected={selected?.label||city} onSelect={place=>{
         setChosen({account,place:rememberPlace(place,profile)});
         setRadius(10);
       }}/>}
+      {city&&<NearbyRadiusSelect value={radius} set={value=>setRadius(value??'city')}/>}
+    </div>
+
+    <section className="home-banner" aria-labelledby="home-title">
+      <div className="home-banner-copy">
+        <h1 id="home-title">Share warmth.<br/><em>Spread kindness.</em></h1>
+        <p>Find help or lend a hand in your neighbourhood this winter.</p>
+        {intro&&<Link className="btn" to="/signin">Get started <ArrowRight size={16}/></Link>}
+      </div>
+      <Art name="scene" alt="Neighbours sharing blankets in front of Jaipur’s Hawa Mahal"/>
+    </section>
+
+    <nav className="home-actions" aria-label="Ways to help">
+      {actions.map(([title,sub,img,path])=><Link key={title} to={path} className="home-action">
+        <Art name={img}/><span><b>{title}</b><small>{sub}</small></span><ArrowUpRight size={17} aria-hidden="true"/>
+      </Link>)}
+    </nav>
+
+    <section className="home-nearby" aria-labelledby="home-nearby-title">
+      <div className="home-section-heading">
+        <h2 id="home-nearby-title">Nearby requests</h2>
+        <Link to={radius===undefined?'/nearby':'/nearby?radius='+radius}>View all <ArrowRight size={16}/></Link>
+      </div>
       <Status loading={nearby.loading||Boolean(city&&radius!==undefined&&!selected&&!center)} error={nearby.error||(radius!==undefined?center?.error:undefined)}/>
       {requests?.length===0&&<p className="home-empty">No requests in {city} yet.</p>}
-      <div className="near-grid home-feed">{requests?.map(need=><LiveNeedCard key={need.id} need={need}/>)}
-        <aside className="impact-card"><Sun size={32}/><span className="kicker">COMMUNITY IMPACT</span>
-          {impact.data&&<><strong>{impact.data.peopleHelped.toLocaleString()}</strong><p>people helped this winter</p></>}
-          <Link to="/impact">See community impact <ArrowUpRight size={15}/></Link>
-        </aside>
+      {!!requests?.length&&<div className="home-feed">{requests.map(need=><LiveNeedCard key={need.id} need={need}/>)}</div>}
+    </section>
+
+    <section className="home-impact" aria-labelledby="home-impact-title">
+      <span className="home-impact-icon"><Sun size={25} aria-hidden="true"/></span>
+      <div>
+        <h2 id="home-impact-title">Community impact</h2>
+        {impact.data&&<p><strong>{impact.data.peopleHelped.toLocaleString()}</strong> people helped this winter</p>}
       </div>
+      <Link to="/impact" aria-label="See community impact">View impact <ArrowUpRight size={16}/></Link>
     </section>
   </div>;
 }

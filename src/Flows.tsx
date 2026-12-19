@@ -3,7 +3,7 @@ import SmartMatching from './SmartMatching';
 import PlaceSearch from './PlaceSearch';
 import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
 import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
-import {ArrowRight,MapPin,Check,MessageCircle,Package,ArrowUpRight} from 'lucide-react';
+import {ArrowRight,MapPin,Check,MessageCircle,List,Map as MapIcon,SlidersHorizontal,Package,ArrowUpRight} from 'lucide-react';
 import {BackLink,Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput} from './shared';
 import {api,formatTime,message,uploadMedia,type Allocation,type AssistantReply,type DemandGroup,type Extraction,type Location,type Match,type NearbyOffer,type Need,type Offer,type Opportunity,type Organisation,type RequestInput} from './api';
 import {Status,useAction,useAssistantPageContext,useCityCenter,useLive,useNearby,useProfile,useRemote} from './live';
@@ -306,6 +306,7 @@ export function Discover({map=false,volunteer=false}:{map?:boolean,volunteer?:bo
   const [priority,setPriority]=useState(['urgent','high','normal'].includes(suggestedPriority)?suggestedPriority:'');
   const [beneficiary,setBeneficiary]=useState(!volunteer&&['human','animal'].includes(suggestedBeneficiary)?suggestedBeneficiary:'');
   const [outstanding,setOutstanding]=useState(!volunteer&&params.get('outstanding')==='true');
+  const [filtersOpen,setFiltersOpen]=useState(false);
   const {signedIn}=useLive();
   const city=(params.get('city')||browsingCity(profile,signedIn)).trim();
   const saved=browsingPlace(profile);
@@ -389,26 +390,43 @@ export function Discover({map=false,volunteer=false}:{map?:boolean,volunteer?:bo
     {status}{withinRadius}<div className="cards">{cards}{empty&&<p>{empty}</p>}</div>
   </>;
 
+  const activeFilters=Number(Boolean(priority))+Number(Boolean(beneficiary))+Number(outstanding);
   return <div className="discover-screen">
-    <Heading title="Nearby requests" sub="Find people and animals who need winter essentials."/>
-    <div className="toolbar">{locationControl}</div>
-    <div className="toolbar">
-      <div className="choices" aria-label="Request view">
-        <Link className={!map?'chosen':''} to={'/nearby'+query}>List</Link>
-        <Link className={map?'chosen':''} to={'/map'+query}>Map</Link>
+    <Heading title="Nearby requests"/>
+    <div className="discover-toolbar">
+      <div className="discover-location">{locationControl}{radiusControl}</div>
+      <div className="discover-controls">
+        <nav className="discover-view" aria-label="Request view">
+          <Link aria-current={!map?'page':undefined} to={'/nearby'+query}><List size={16} aria-hidden="true"/> List</Link>
+          <Link aria-current={map?'page':undefined} to={'/map'+query}><MapIcon size={16} aria-hidden="true"/> Map</Link>
+        </nav>
+        <button className="discover-filter-toggle" type="button" aria-expanded={filtersOpen} aria-controls="nearby-filters" onClick={()=>setFiltersOpen(open=>!open)}>
+          <SlidersHorizontal size={17} aria-hidden="true"/> Filters {activeFilters>0&&<span>{activeFilters}</span>}
+        </button>
       </div>
-      {radiusControl}
-      <select aria-label="Category" value={category} onChange={e=>setCategory(e.target.value)}>{['All categories',...availableCategories].map(key=><option key={key}>{key}</option>)}</select>
-      <select aria-label="Beneficiary" value={beneficiary} onChange={e=>setBeneficiary(e.target.value)}><option value="">People and animals</option><option value="human">People</option><option value="animal">Animals</option></select>
-      {priorityControl}
-      <label className="check"><input type="checkbox" checked={outstanding} onChange={e=>setOutstanding(e.target.checked)}/> Items available to pledge</label>
     </div>
-    {status}{withinRadius}
-    {map?<div className="split"><div className="map"><LazyMap points={points} initial={origin} selected={pin||selected?.id} onSelect={point=>setPin(point.id)}/></div>
+    <div className="discover-categories" role="group" aria-label="Category">
+      {['All categories',...availableCategories].map(key=><button type="button" key={key} aria-label={key} aria-pressed={category===key} onClick={()=>setCategory(key)}>{key==='All categories'?'All':key}</button>)}
+    </div>
+    <div className="discover-filters" id="nearby-filters" hidden={!filtersOpen}>
+      <label>Beneficiary<select value={beneficiary} onChange={e=>setBeneficiary(e.target.value)}><option value="">People and animals</option><option value="human">People</option><option value="animal">Animals</option></select></label>
+      <label>Priority{priorityControl}</label>
+      <label className="discover-pledge-filter"><input type="checkbox" checked={outstanding} onChange={e=>setOutstanding(e.target.checked)}/> Items available to pledge</label>
+      <button className="discover-clear-filters" type="button" disabled={!activeFilters} onClick={()=>{setPriority('');setBeneficiary('');setOutstanding(false)}}>Clear filters</button>
+    </div>
+    {status}
+    {(nearby.data||withinRadius)&&<div className="discover-results">
+      {nearby.data&&<strong>{list.length.toLocaleString()} {list.length===1?'request':'requests'}</strong>}
+      {withinRadius}
+    </div>}
+    {map?<div className="discover-map"><div className="map"><LazyMap points={points} initial={origin} selected={pin||selected?.id} onSelect={point=>setPin(point.id)}/></div>
       {selected?<LiveNeedCard need={selected}/>:active?<section className="panel stack"><h2>{active.title}</h2>
         {active.kind==='activity'?<CTA to={'/opportunities/'+active.id}>View activity</CTA>:active.kind==='organisation'?<p>{organisations.data?.find(org=>org.id===active.id)?.description||'Community organisation'}</p>:
         active.kind==='group'?<p>{groups.data?.find(group=>group.id===active.id)?.outstanding} outstanding items</p>:
-        <p>{offers.data?.find(offer=>offer.id===active.id)?.available} available</p>}</section>:empty&&<p>{empty}</p>}</div>:<div className="cards">{cards}{empty&&<p>{empty}</p>}</div>}
+        <p>{offers.data?.find(offer=>offer.id===active.id)?.available} available</p>}</section>:empty&&<p className="discover-empty">{empty}</p>}</div>:<>
+      {empty&&<p className="discover-empty">{empty}</p>}
+      {!!list.length&&<div className="discover-feed">{cards}</div>}
+    </>}
   </div>;
 }
 

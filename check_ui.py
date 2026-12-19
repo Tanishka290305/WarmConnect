@@ -306,6 +306,7 @@ def verify_volunteering(browser):
     donor.reload()
     expect(donor.get_by_role('button', name='Withdraw interest')).to_be_visible()
     visit(donor, '/map?city=Jaipur')
+    donor.get_by_role('button', name='Filters').click()
     expect(donor.get_by_label('Beneficiary')).to_be_visible()
     expect(donor.locator('.leaflet-overlay-pane path').first).to_be_visible()
     visit(donor, '/impact')
