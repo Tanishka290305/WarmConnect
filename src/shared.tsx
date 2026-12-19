@@ -1,6 +1,6 @@
 import {createContext,useContext,useRef,useState,type ReactNode} from 'react';
 import {Link} from 'react-router-dom';
-import {ArrowUpRight,ArrowLeft,Heart,Camera} from 'lucide-react';
+import {ArrowUpRight,ChevronLeft,Heart,Camera} from 'lucide-react';
 import {useProfile} from './live';
 
 export const Store=createContext<{notify:(msg:string)=>void}>({notify:()=>{}});
@@ -8,7 +8,17 @@ export const useApp=()=>useContext(Store);
 export function Art({name,alt='',className=''}:{name:string,alt?:string,className?:string}){const photo=name.startsWith('data:')||name.startsWith('https://')||name.startsWith('/api/media/local/');return <img className={'art '+className} alt={alt} src={photo?name:'/assets/'+name+'.webp'} referrerPolicy="no-referrer"/>}
 export function Brand({to='/'}:{to?:string}){return <Link className="brand" to={to}><span><Heart size={22} fill="currentColor"/></span>WarmConnect</Link>}
 export function CTA({to,children,secondary=false}:{to:string,children:ReactNode,secondary?:boolean}){return <Link className={'btn '+(secondary?'secondary':'')} to={to}>{children}<ArrowUpRight size={17}/></Link>}
-export function Heading({title,sub,back}:{title:string,sub?:string,back?:string|false}){const {data:profile}=useProfile();const destination=back??(profile?.organisationId?'/ngo':'/home');return <div className="page-heading">{destination&&<Link className="back" to={destination}><ArrowLeft size={16}/> Back</Link>}<h1>{title}</h1>{sub&&<p>{sub}</p>}</div>}
+export function BackLink({to}:{to:string}){
+  return <Link className="back" to={to} aria-label="Back" title="Back"><ChevronLeft size={24} strokeWidth={2.4} aria-hidden="true"/></Link>;
+}
+export function Heading({title,sub,back}:{title:string,sub?:string,back?:string|false}){
+  const {data:profile}=useProfile();
+  const destination=back??(profile?.organisationId?'/ngo':'/home');
+  return <div className="page-heading">
+    {destination&&<BackLink to={destination}/>}
+    <div className="page-heading-copy"><h1>{title}</h1>{sub&&<p>{sub}</p>}</div>
+  </div>;
+}
 export function Count({value,max=100,min=1,onChange}:{value:number,max?:number,min?:number,onChange:(n:number)=>void}){
   const [draft,setDraft]=useState<string|null>(null);
   return <input className="quantity-box" type="text" inputMode="numeric" aria-label="Quantity"

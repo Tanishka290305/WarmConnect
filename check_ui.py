@@ -286,6 +286,7 @@ def verify_volunteering(browser):
     expect(donor.get_by_label('Category').locator('option')).to_have_text([
         'All categories', 'Blankets', 'Food', 'Clothes', 'Animal assistance', 'Medical assistance',
     ])
+    expect(donor.get_by_label('Beneficiary')).to_have_count(0)
     expect(donor.get_by_role('button', name='Nearby', exact=True)).to_have_count(0)
     expect(donor.get_by_role('button', name='My activity')).to_have_count(0)
     expect(donor.get_by_role('checkbox', name='Items available to pledge')).to_have_count(0)
@@ -298,6 +299,7 @@ def verify_volunteering(browser):
     donor.reload()
     expect(donor.get_by_role('button', name='Withdraw interest')).to_be_visible()
     visit(donor, '/map?city=Jaipur')
+    expect(donor.get_by_label('Beneficiary')).to_be_visible()
     expect(donor.locator('.leaflet-overlay-pane path').first).to_be_visible()
     visit(donor, '/impact')
     expect(donor.get_by_text('Resources distributed', exact=True)).to_be_visible()

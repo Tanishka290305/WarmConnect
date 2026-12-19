@@ -370,7 +370,7 @@ export function Discover({map=false,volunteer=false}:{map?:boolean,volunteer?:bo
       {!volunteer&&<div className="choices"><Link className={!map?'chosen':''} to={'/nearby'+query}>List</Link><Link className={map?'chosen':''} to={'/map'+query}>Map</Link></div>}
       <NearbyRadiusSelect value={radius} set={value=>{const next=new URLSearchParams(params);next.set('radius',String(value??'city'));setParams(next)}}/>
       <select aria-label="Category" value={category} onChange={e=>setCategory(e.target.value)}>{['All categories',...availableCategories].map(key=><option key={key}>{key}</option>)}</select>
-      <select aria-label="Beneficiary" value={beneficiary} onChange={e=>setBeneficiary(e.target.value)}><option value="">People and animals</option><option value="human">People</option><option value="animal">Animals</option></select>
+      {!volunteer&&<select aria-label="Beneficiary" value={beneficiary} onChange={e=>setBeneficiary(e.target.value)}><option value="">People and animals</option><option value="human">People</option><option value="animal">Animals</option></select>}
       <select aria-label="Priority" value={priority} onChange={e=>setPriority(e.target.value)}><option value="">Any priority</option><option value="urgent">Urgent</option><option value="high">High</option><option value="normal">Normal</option></select>
       {!volunteer&&<label className="check"><input type="checkbox" checked={outstanding} onChange={e=>setOutstanding(e.target.checked)}/> Items available to pledge</label>}
     </div>

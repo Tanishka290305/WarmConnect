@@ -1,55 +1,61 @@
+.rewards-screen{color:var(--ink);--reward-line:#e6e6e6;--reward-muted:#626262;--reward-neutral:#f5f5f5;--reward-yellow-tint:#fff8d7}
+body:has(.rewards-screen),body:has(.rewards-screen) header{background:#fff}
+.rewards-screen p{color:var(--reward-muted)}
 .rewards-page{max-width:1050px;margin-inline:auto;display:grid;gap:20px}
 .rewards-identity{display:flex;align-items:center;gap:14px;padding:4px 0}
-.rewards-avatar{display:grid;place-items:center;flex:none;width:58px;height:58px;border-radius:50%;background:#344b3b;color:#fff;font-size:21px;font-weight:700;overflow:hidden}
+.rewards-avatar{display:grid;place-items:center;flex:none;width:58px;height:58px;border-radius:50%;background:var(--ink);color:#fff;font-size:21px;font-weight:700;overflow:hidden}
 .rewards-avatar img{width:100%;height:100%;object-fit:cover}
 .rewards-identity h2{font:700 24px/1.2 "Segoe UI",Arial,sans-serif;letter-spacing:-.65px;overflow-wrap:anywhere}
 .rewards-identity p{font-size:13px;margin-top:3px}
-.rewards-points{display:flex;align-items:center;gap:8px;margin-left:auto;padding:9px 14px;border:1px solid #e5d6a0;border-radius:13px;background:#fff4cf;color:#765915;flex:none}
+.rewards-points{display:flex;align-items:center;gap:8px;margin-left:auto;padding:9px 14px;border:1px solid transparent;border-radius:13px;background:var(--sun);color:var(--ink);flex:none}
 .rewards-points strong,.rewards-points small{display:block}
-.rewards-points strong{font-size:21px;line-height:1.05;color:#3e3420}
+.rewards-points strong{font-size:21px;line-height:1.05;color:var(--ink)}
 .rewards-points small{font-size:11px;line-height:1.5;font-weight:650;white-space:nowrap}
-.rewards-totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:20px 8px;border-radius:16px;background:#344b3b;color:#fff}
+.rewards-totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:20px 8px;border-radius:16px;background:var(--ink);color:#fff}
 .rewards-totals>div{display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;padding:7px 10px}
 .rewards-totals>div+div{border-left:1px solid #ffffff35}
-.rewards-totals svg{color:#f7d878;margin-bottom:3px}
+.rewards-totals svg{color:var(--sun);margin-bottom:3px}
 .rewards-totals strong{font-size:clamp(29px,4vw,39px);line-height:1.13;letter-spacing:-1.1px;overflow-wrap:anywhere}
-.rewards-totals span{color:#e9f0e8;font-size:13px;font-weight:550}
+.rewards-totals span{color:#e5e5e5;font-size:13px;font-weight:550}
 .rewards-layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:20px;align-items:start}
 .rewards-card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:24px}
+.rewards-screen .rewards-card{border-color:var(--reward-line)}
 .rewards-card-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .rewards-card-heading h2,.rewards-certificate-card h2,.certificate-details h2{font:700 23px/1.2 "Segoe UI",Arial,sans-serif;letter-spacing:-.7px}
 .rewards-card-heading p{font-size:13px;margin-top:5px;line-height:1.45}
-.rewards-card-heading>svg{flex:none;color:#8c7839;margin-top:3px}
-.badge-count{font-size:12px;font-weight:650;border-radius:20px;background:#f2f1eb;color:#55594f;padding:5px 11px;white-space:nowrap}
+.rewards-card-heading>svg{flex:none;color:var(--ink);margin-top:3px}
+.badge-count{font-size:12px;font-weight:650;border-radius:20px;background:var(--reward-neutral);color:var(--ink);padding:5px 11px;white-space:nowrap}
 .reward-badge-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px 10px;list-style:none;padding:0;margin:27px 0}
 .reward-badge{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;min-width:0}
-.badge-medallion{display:grid;place-items:center;position:relative;width:68px;height:68px;margin:0 auto 3px;border:1px solid #d9dbd3;border-radius:50%;color:#747b70;background:#f6f7f3;box-shadow:inset 0 0 0 5px #fff}
-.badge-status{display:grid;place-items:center;position:absolute;bottom:-2px;right:-2px;width:24px;height:24px;border:2px solid #fff;border-radius:50%;color:#63685f;background:#e6e9e1}
-.reward-badge.earned .badge-medallion{color:#765713;border-color:#d9b850;background:#ffedb2;box-shadow:inset 0 0 0 5px #fff8e0}
-.reward-badge.earned .badge-status{background:#344b3b;color:#fff}
-.reward-badge strong{font-size:13px;line-height:1.25;color:#30352e}
-.reward-badge small{font-size:11px;color:#686c64;line-height:1.35;max-width:135px}
-.reward-progress{display:flex;gap:13px;align-items:center;padding:15px;border-radius:12px;background:#f8f7ef;border:1px solid #ede9db}
-.reward-progress-icon{display:grid;place-items:center;flex:none;width:42px;height:42px;background:#ffedb2;color:#765915;border-radius:11px}
+.badge-medallion{display:grid;place-items:center;position:relative;width:68px;height:68px;margin:0 auto 3px;border:1px solid var(--reward-line);border-radius:50%;color:#717171;background:var(--reward-neutral);box-shadow:inset 0 0 0 5px #fff}
+.badge-status{display:grid;place-items:center;position:absolute;bottom:-2px;right:-2px;width:24px;height:24px;border:2px solid #fff;border-radius:50%;color:#595959;background:#e5e5e5}
+.reward-badge.earned .badge-medallion{color:var(--ink);border-color:var(--sun);background:var(--sun);box-shadow:inset 0 0 0 5px var(--reward-yellow-tint)}
+.reward-badge.earned .badge-status{background:var(--ink);color:#fff}
+.reward-badge strong{font-size:13px;line-height:1.25;color:var(--ink)}
+.reward-badge small{font-size:11px;color:var(--reward-muted);line-height:1.35;max-width:135px}
+.reward-progress{display:flex;gap:13px;align-items:center;padding:15px;border-radius:12px;background:var(--reward-neutral);border:1px solid var(--reward-line)}
+.reward-progress-icon{display:grid;place-items:center;flex:none;width:42px;height:42px;background:var(--sun);color:var(--ink);border-radius:11px}
 .reward-progress>div{flex:1;min-width:0}
 .reward-progress .line{flex-wrap:wrap;gap:4px;font-size:13px;line-height:1.2}
-.reward-progress .line small{font-size:11px;color:#6c695f;white-space:nowrap}
-.reward-progress .progress{margin:8px 0 5px;background:#e5e3d9}
-.reward-progress .progress i{background:#a48127}
+.reward-progress .line small{font-size:11px;color:var(--reward-muted);white-space:nowrap}
+.reward-progress .progress{margin:8px 0 5px;background:#dedede}
+.reward-progress .progress i{background:var(--ink)}
 .reward-progress p{font-size:11px;line-height:1.4}
 .rewards-sidebar{display:grid;gap:20px}
 .reward-breakdown{display:grid;gap:0;margin-top:15px}
 .reward-breakdown>div{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 0;font-size:13px;border-bottom:1px solid #eceae2}
 .reward-breakdown>div:last-child{border-bottom:0;padding-bottom:0}
 .reward-breakdown strong{font-size:16px;color:#344b3b}
+.rewards-screen .reward-breakdown>div{border-color:var(--reward-line)}
+.rewards-screen .reward-breakdown strong{color:var(--ink)}
 .reward-breakdown p{font-size:13px}
-.rewards-certificate-card{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:14px;border:1px solid #e5d7a9;border-radius:16px;padding:21px;background:#fff8df}
-.rewards-certificate-mark{display:grid;place-items:center;width:54px;height:54px;border-radius:12px;background:#ffeaac;color:#725821}
+.rewards-certificate-card{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:14px;border:1px solid var(--reward-yellow-tint);border-radius:16px;padding:21px;background:var(--reward-yellow-tint)}
+.rewards-certificate-mark{display:grid;place-items:center;width:54px;height:54px;border-radius:12px;background:var(--sun);color:var(--ink)}
 .rewards-certificate-card h2{font-size:19px;line-height:1.3}
 .rewards-certificate-card p{margin-top:5px;font-size:13px;line-height:1.45}
-.rewards-certificate-link,.rewards-certificate-locked{grid-column:2;display:flex;align-items:center;gap:7px;font-size:13px;font-weight:700;color:#4c432b}
+.rewards-certificate-link,.rewards-certificate-locked{grid-column:2;display:flex;align-items:center;gap:7px;font-size:13px;font-weight:700;color:var(--ink)}
 .rewards-certificate-link:hover{text-decoration:underline;text-underline-offset:4px}
-.rewards-certificate-locked{color:#777166;font-weight:600}
+.rewards-certificate-locked{color:var(--reward-muted);font-weight:600}
 .points>svg:last-child{margin-left:auto}
 .certificate-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,340px);gap:24px;align-items:start}
 .certificate-preview{padding:17px;background:#eae6d9;border:1px solid #ddd6c4;border-radius:16px}

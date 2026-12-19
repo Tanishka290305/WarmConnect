@@ -1,8 +1,8 @@
 import PlaceSearch from './PlaceSearch';
 import {useState,useEffect,useRef,type FormEvent} from 'react';
 import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
-import {ArrowLeft,ArrowUpRight,Award,Check,ChevronRight,Flame,HandHeart,Heart,Lock,MapPin,Send,Trophy,Users,PawPrint,Package,Soup,Download,Share2,MessageCircle,Sparkles,X,Plus,Flag} from 'lucide-react';
-import {Art,Heading,CTA,Choices,Count,Progress,Row,PhotoInput,useApp} from './shared';
+import {ArrowUpRight,Award,Check,ChevronRight,Flame,HandHeart,Heart,Lock,MapPin,Send,Trophy,Users,PawPrint,Package,Soup,Download,Share2,MessageCircle,Sparkles,X,Plus,Flag} from 'lucide-react';
+import {Art,Heading,BackLink,CTA,Choices,Count,Progress,Row,PhotoInput,useApp} from './shared';
 
 import {api,formatTime,message,safeReturnPath,signOut,uploadMedia,type Allocation,type AssistantReply,type ImpactData,type Need,type Profile as ProfileData,type RewardsData} from './api';
 import {Status,useAction,useAssistantPageContext,useLive,useProfile,useRemote} from './live';
@@ -12,6 +12,7 @@ import VoiceInput from './VoiceInput';
 import {certificatePdf,createCertificate} from './certificate';
 import {isNgoPage} from './ngo-navigation';
 import './rewards.css';
+import './profile.css';
 
 function Composer({send,label}:{send:(v:string)=>void,label:string}){const [msg,set]=useState('');function submit(e:FormEvent){e.preventDefault();if(msg.trim()){send(msg.trim());set('')}}return <form className="composer" onSubmit={submit}><input aria-label={label} placeholder={label} value={msg} onChange={e=>set(e.target.value)}/><button className="circle" aria-label="Send message" disabled={!msg.trim()}><Send size={18}/></button></form>}
 export function Assistant(){
@@ -89,7 +90,7 @@ function AssistantConversation({page,organisation,accountId,compact=false,back,o
   const Title=compact?'h2':'h1';
   return <section className="assistant-chat" aria-label="Assistant conversation">
     <div className="assistant-chat-header">
-      {back&&<Link className="assistant-back" to={back} aria-label="Back"><ArrowLeft size={20}/></Link>}
+      {back&&<BackLink to={back}/>}
       <AssistantAvatar/>
       <div className="assistant-chat-title"><Title>WarmConnect AI</Title><p>{organisation?'Organisation assistant':'Personal assistant'}</p></div>
       <button type="button" className="assistant-new-chat" disabled={action.pending} onClick={newChat}><Plus size={16}/>New chat</button>
@@ -391,7 +392,7 @@ export function Profile(){
   const action=useAction();
   const requests=useRemote<Need[]>(signedIn&&!profile?.organisationId?'/requests':null);
   const [showSaved,setShowSaved]=useState(false);
-  if(signedIn&&profile?.organisationId)return <><Heading title="Profile" back={false}/><Status {...result}/><section className="panel narrow stack">
+  if(signedIn&&profile?.organisationId)return <div className="profile-screen"><Heading title="Profile" back={false}/><Status {...result}/><section className="panel narrow stack">
     <div className="person"><Art name={profile.photoUrl||'profile'} alt="Profile photo"/><div><h2>{profile.name||'Organisation account'}</h2><p>{profile.city||profile.email}</p></div></div>
     <ProfileEditor key={'details-'+profile.id} profile={profile}/>
     <ProfilePhotoEditor key={'photo-'+profile.id} profile={profile}/>
@@ -399,8 +400,8 @@ export function Profile(){
       <option>English</option><option>Hindi</option>
     </select></label><Status error={action.error}/>
     <button className="btn secondary" onClick={()=>{signOut();setDraft(null);syncSession();go('/signin',{replace:true})}}>Logout</button>
-  </section></>;
-  return <><Heading title="Profile"/><Status {...result}/>
+  </section></div>;
+  return <div className="profile-screen"><Heading title="Profile"/><Status {...result}/>
     <div className="split"><div className="panel stack">
       <div className="person"><Art name={profile?.photoUrl||'profile'} alt="Profile photo"/><div><h2>{profile?.name||'Guest'}</h2><p>{profile?.city||profile?.email||''}</p></div></div>
       {!signedIn&&<CTA to="/signin?next=%2Fprofile">Sign in</CTA>}
@@ -413,7 +414,7 @@ export function Profile(){
         profile?.saved.length?profile.saved.map(id=><Row key={id} to={'/requests/'+id} title={requests.data?.find(need=>need.id===id)?requestTitle(requests.data.find(need=>need.id===id)!):'View saved request'}/>):
         <p>You haven?t saved a request yet.</p>)}
     </div></div>
-  </>;
+  </div>;
 }
 
 function ProfilePhotoEditor({profile}:{profile:ProfileData}){
