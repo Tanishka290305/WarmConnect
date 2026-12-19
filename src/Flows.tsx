@@ -654,7 +654,7 @@ export function Ngo({section}:{section:'Donations'|'Requests'}){
   const name=orgResult.data?.find(org=>org.id===organisation)?.name||'Organisation';
   useAssistantPageContext(section==='Donations'?'/ngo':'/ngo/requests');
   const offers=useRemote<Offer[]>(organisation&&section==='Donations'?'/offers':null);
-  const requests=useRemote<Need[]>(organisation&&section==='Requests'?'/requests':null);
+  const requests=useRemote<Need[]>(organisation&&section==='Requests'?'/requests?active=true':null);
   const pickups=offers.data?.filter(offer=>offer.delivery!=='personal'&&offer.status!=='collected'&&offer.status!=='delivered');
   const inventory=offers.data?.filter(offer=>offer.organisationId===organisation&&offer.status==='collected');
   const delivered=offers.data?.filter(offer=>offer.organisationId===organisation&&offer.status==='delivered');
@@ -664,7 +664,7 @@ export function Ngo({section}:{section:'Donations'|'Requests'}){
     {organisation&&<><div className="ngo-hero"><div><span className="kicker">VERIFIED ORGANISATION</span><h2>{name}</h2><p>Community collections and deliveries</p></div><Art name="ngo-van"/></div>
       {section==='Requests'&&<div className="toolbar"><Link className="btn" to="/request">Publish an organisation need</Link><Link className="btn" to="/my-requests">My requests</Link></div>}
       <Status loading={offers.loading||requests.loading} error={offers.error||requests.error||orgResult.error}/>
-      {section==='Requests'?<div className="cards">{requests.data?.map(need=><LiveNeedCard key={need.id} need={need}/>)}</div>:
+      {section==='Requests'?<div className="cards">{requests.data?.map(need=><LiveNeedCard key={need.id} need={need}/>)}{requests.data?.length===0&&<p>No open requests.</p>}</div>:
         <div className="split"><section className="panel stack"><h2>Available for pickup</h2>
           {pickups?.map(offer=><DonationRow key={offer.id} offer={offer} to={'/pickup?offer='+offer.id}/>)}
           {pickups?.length===0&&<p>No pickup offers to show.</p>}

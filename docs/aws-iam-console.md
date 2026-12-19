@@ -6,7 +6,7 @@ These policies target the `warmconnect-dev` stack in **Asia Pacific (Mumbai)** (
 
 1. Sign in to AWS with an identity that is allowed to manage IAM for this account. In the top-right account menu, find your **12-digit account ID**. Choose **Asia Pacific (Mumbai)** in the region menu for Cognito, S3, CloudFormation, and Amplify.
 2. Open the JSON files in [infrastructure/iam](../infrastructure/iam/). Replace every `ACCOUNT_ID` with your account ID in the copies you paste into the console.
-3. Use `qwen.qwen3-32b-v1:0` for `BEDROCK_MODEL_ID` in `04-ai-lambda-role.json` and use the same value for the stack's Bedrock model parameter. The model catalogue and availability API reported this in-region, on-demand model as authorised and available in Mumbai. A live multilingual inference test is pending. If the model changes, update the AI policy and stack parameter together.
+3. Use `qwen.qwen3-32b-v1:0` for `BEDROCK_MODEL_ID` in both `03-core-lambda-role.json` and `04-ai-lambda-role.json`, and use the same value for the stack's Bedrock model parameter. Smart Matching invokes Bedrock from the core Lambda. On existing stacks, have an IAM administrator publish the updated `WarmConnectDevCore` policy to the `warmconnect-dev-core` role. The role is managed outside the SAM stack, so a SAM deployment alone does not update the role policy.
 4. Leave `AMPLIFY_APP_ID` and `COGNITO_USER_POOL_ID` for the later steps. AWS assigns these when the corresponding resources exist.
 
 ## 2. Create the P0 permission policies
