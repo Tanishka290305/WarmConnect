@@ -215,12 +215,14 @@ const flowKey = 'warmconnect.sign-in';
 const callback = () => location.origin + '/signin/callback';
 
 type TokenResult = {access_token: string; refresh_token?: string; expires_in: number};
-type Session = {access: string; refresh?: string; expires: number; local?: boolean; native?: boolean};
+type Session = {access: string; refresh?: string; expires: number; local?: boolean; native?: boolean; guest?: boolean};
 type Flow = {state: string; verifier: string; returnTo: string};
 
 export const cognitoEnabled = Boolean(clientId);
 export const localAuth = import.meta.env.DEV && import.meta.env.VITE_WARMCONNECT_LOCAL_AUTH === 'true'
   && ['localhost', '127.0.0.1'].includes(location.hostname);
+export const guestAuth = import.meta.env.DEV ? import.meta.env.VITE_WARMCONNECT_GUEST_AUTH === 'true'
+  : import.meta.env.VITE_WARMCONNECT_GUEST_AUTH !== 'false';
 
 export class ApiError extends Error {
   status: number;
@@ -238,7 +240,7 @@ export const message = (error: unknown) => error instanceof Error ? error.messag
 function getSession(): Session | null {
   try {
     const saved: Session | null = JSON.parse(sessionStorage.getItem(sessionKey) || 'null');
-    return saved?.local && !localAuth ? null : saved;
+    return (saved?.local && !localAuth) || (saved?.guest && !guestAuth) ? null : saved;
   } catch {
     return null;
   }
@@ -246,6 +248,10 @@ function getSession(): Session | null {
 
 export function hasSession() {
   return getSession() !== null;
+}
+
+export function isGuestSession() {
+  return Boolean(getSession()?.guest);
 }
 
 function setSession(value: Session | null) {
@@ -256,6 +262,12 @@ function setSession(value: Session | null) {
 export function signInLocally(role: 'reporter' | 'donor' | 'donor-two' | 'ngo') {
   if (!localAuth) throw new Error('Local accounts are unavailable.');
   setSession({access: 'local-' + role, expires: Number.MAX_SAFE_INTEGER, local: true});
+}
+
+export async function signInAsGuest(role: 'user' | 'ngo') {
+  if (!guestAuth) throw new Error('Guest demo access is unavailable.');
+  const demo = await api<{accessToken: string; expiresAt: number}>('/guest/session', {method: 'POST', body: {role}});
+  setSession({access: demo.accessToken, expires: demo.expiresAt, guest: true});
 }
 
 export function safeReturnPath(value:string|null){
@@ -313,7 +325,7 @@ export function signOut() {
   setSession(null);
   if (session?.native && session.refresh) {
     void cognito('RevokeToken', {Token: session.refresh}).catch(() => {});
-  } else if (session && !session.local && !session.native && cognitoDomain) {
+  } else if (session && !session.local && !session.native && !session.guest && cognitoDomain) {
     location.assign(cognitoDomain + '/logout?' + new URLSearchParams({client_id: clientId, logout_uri: location.origin + '/signin'}));
   }
 }
@@ -356,6 +368,7 @@ async function accessToken() {
 type Options = {method?: 'POST' | 'PATCH'; body?: unknown; key?: string; signal?: AbortSignal};
 
 export async function api<T>(path: string, options: Options = {}): Promise<T> {
+  const guest = isGuestSession();
   const token = await accessToken();
   const headers: Record<string, string> = {Accept: 'application/json'};
   if (token) headers.Authorization = 'Bearer ' + token;
@@ -365,7 +378,7 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
   }
   let response: Response;
   try {
-    response = await fetch(apiOrigin + path, {method: options.method, headers, cache: 'no-store',
+    response = await fetch(apiOrigin + (guest ? '/guest' : '') + path, {method: options.method, headers, cache: 'no-store',
       body: options.body === undefined ? undefined : JSON.stringify(options.body), signal: options.signal});
   } catch (error) {
     if (options.signal?.aborted) throw error;
@@ -373,6 +386,7 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
   }
   const data = response.headers.get('Content-Type')?.includes('application/json') ? await response.json() : null;
   if (!response.ok || data === null) {
+    if (guest && response.status === 401 && getSession()?.access === token) setSession(null);
     throw new ApiError(response.status, data || {message: 'WarmConnect is temporarily unavailable.'});
   }
   return data;

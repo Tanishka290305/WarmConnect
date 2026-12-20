@@ -10,6 +10,7 @@ from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 from .ai import handle_ai
 from .domain import Problem, coordinates, record
 from .http import BODY_LIMIT, handle_core, response, store
+from .guest import handle_guest
 from . import local_media, media
 from .storage import WriteConflict
 
@@ -59,9 +60,13 @@ def app(environ, start):
     else:
         event = {'rawPath': path, 'requestContext': {'http': {'method': method}, 'requestId': 'local'},
                  'queryStringParameters': dict(parse_qsl(environ.get('QUERY_STRING', ''))),
-                 'headers': {'idempotency-key': environ.get('HTTP_IDEMPOTENCY_KEY', '')},
+                 'headers': {'idempotency-key': environ.get('HTTP_IDEMPOTENCY_KEY', ''),
+                             'authorization': environ.get('HTTP_AUTHORIZATION', '')},
                  'body': environ['wsgi.input'].read(length)}
-        result = handle_ai(event, user) if path.startswith('/ai/') else handle_core(event, user)
+        if path.startswith('/guest/'):
+            result = handle_guest(event)
+        else:
+            result = handle_ai(event, user) if path.startswith('/ai/') else handle_core(event, user)
     headers = result['headers']
     if environ.get('HTTP_ORIGIN') in {'http://127.0.0.1:5173', 'http://localhost:5173'}:
         headers.update({'access-control-allow-origin': environ['HTTP_ORIGIN'], 'vary': 'Origin',
@@ -105,6 +110,7 @@ def main():
         arguments.error('A loopback DynamoDB Local endpoint is required.')
     os.environ['DYNAMODB_ENDPOINT'] = options.database
     os.environ['WARMCONNECT_LOCAL_FIXTURES'] = '1' if options.fixtures else '0'
+    os.environ.setdefault('WARMCONNECT_GUEST_DEMO', '1' if options.fixtures else '0')
     os.environ.pop('WARMCONNECT_BEDROCK_MODEL_ID', None)
     os.environ['WARMCONNECT_LOCAL_SERVER'] = '1'
     os.environ['WARMCONNECT_OLLAMA_MODEL'] = options.ollama_model

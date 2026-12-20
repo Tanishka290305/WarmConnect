@@ -1,12 +1,12 @@
 import {useEffect,useRef,useState} from 'react';
 import {Link,NavLink,Navigate,Outlet,Route,Routes,useParams,useLocation,useNavigate} from 'react-router-dom';
-import {ArrowRight,ArrowUpRight,Bell,Compass,Home,MessageCircle,Sparkles,UserRound,X,Sun} from 'lucide-react';
+import {ArrowRight,ArrowUpRight,Bell,Compass,Heart,Home,MessageCircle,Sparkles,UserRound,X,Sun} from 'lucide-react';
 
 import {Art,Brand,Store} from './shared';
 import {RequestForm,Review,Discover,Detail,Offer,Donate,Track,Contribution,Commitment,Ngo,Pickup,Distribution,Coordination} from './Flows';
 import {Assistant,AssistantPopup,VoiceUpdate,Chats,Conversation,MyRequests,Confirm,Impact,Rewards,Certificate,Profile,Notifications,Settings} from './Community';
 
-import {cognitoEnabled,finishSignIn,localAuth,message,safeReturnPath,signInLocally,signOut,type ImpactData,type Profile as ProfileData} from './api';
+import {cognitoEnabled,finishSignIn,guestAuth,isGuestSession,localAuth,message,safeReturnPath,signInAsGuest,signInLocally,signOut,type ImpactData,type Profile as ProfileData} from './api';
 import EmailSignIn from './EmailSignIn';
 import {LiveProvider,Status,useAction,useCityCenter,useLive,useNearby,useProfile,useRemote} from './live';
 import {browsingCity,browsingPlace,rememberPlace,type BrowsePlace} from './places';
@@ -93,13 +93,31 @@ function Signin(){
   const go=useNavigate();
   const {search}=useLocation();
   const {signedIn,syncSession}=useLive();
+  const [guestPending,setGuestPending]=useState<'user'|'ngo'>();
+  const [guestError,setGuestError]=useState('');
   const next=new URLSearchParams(search).get('next');
   const destination=safeReturnPath(next);
+  async function enterGuest(role:'user'|'ngo'){
+    setGuestPending(role);
+    setGuestError('');
+    try{
+      await signInAsGuest(role);
+      syncSession();
+      go(role==='ngo'?'/ngo':'/home',{replace:true});
+    }catch(error){setGuestError(message(error))}
+    finally{setGuestPending(undefined)}
+  }
   return <div className="login"><section>
     <Art name="heart"/><h1>Welcome</h1><p>Sign in or create an account to use WarmConnect.</p>
     {signedIn?<Link className="btn" to={destination}>Continue <ArrowRight size={16}/></Link>:
       <EmailSignIn onSignedIn={()=>{syncSession();go(destination,{replace:true})}}/>}
     {!cognitoEnabled&&!signedIn&&<p className="notice">Email sign-in will be available after AWS configuration.</p>}
+    {guestAuth&&!signedIn&&<div className="stack guest-signin">
+      <p className="or">Explore with sample data. No account required.</p>
+      <button className="btn secondary" disabled={Boolean(guestPending)} onClick={()=>void enterGuest('user')}><UserRound size={18}/>{guestPending==='user'?'Opening demo…':'Continue as Guest User'}</button>
+      <button className="btn secondary" disabled={Boolean(guestPending)} onClick={()=>void enterGuest('ngo')}><Heart size={18}/>{guestPending==='ngo'?'Opening demo…':'Continue as Guest NGO'}</button>
+      <Status error={guestError}/>
+    </div>}
     {localAuth&&<div className="stack"><p className="notice">Local test accounts</p>{(['reporter','donor','donor-two','ngo'] as const).map(role=>
       <button key={role} className="btn secondary" onClick={()=>{signInLocally(role);syncSession();go(destination)}}>Continue as {role}</button>)}</div>}
   </section><Art name="winter" alt="WarmConnect community illustration"/></div>
@@ -154,6 +172,12 @@ function MatchingRedirect(){
   const {requestId}=useParams();
   return <Navigate replace to={requestId?'/requests/'+encodeURIComponent(requestId):'/ngo/requests'}/>;
 }
+function DemoBanner(){
+  const {syncSession,setDraft}=useLive();
+  const go=useNavigate();
+  if(!isGuestSession())return null;
+  return <aside className="guest-banner"><span>Guest demo · Sample data</span><button className="inline" onClick={()=>{signOut();setDraft(null);syncSession();go('/signin',{replace:true})}}>Exit demo</button></aside>;
+}
 function Site(){const {pathname,search,state}=useLocation();const go=useNavigate();const {assistantPage,signedIn,syncSession,setDraft}=useLive();const profile=useProfile();const ngo=Boolean(signedIn&&profile.data?.organisationId);const page=pathname==='/ai'?(state?.page||'/ai'):assistantPage?.path===pathname?assistantPage.context:pathname+search;
   const [assistantOpen,setAssistantOpen]=useState(false);
   const [desktop,setDesktop]=useState(()=>window.matchMedia('(min-width: 761px)').matches);
@@ -178,8 +202,8 @@ function Site(){const {pathname,search,state}=useLocation();const go=useNavigate
   const legacyTab=pathname==='/ngo'?new URLSearchParams(search).get('tab'):null;
   if(ngo&&legacyTab==='Requests')return <Navigate to="/ngo/requests" replace/>;
   if(ngo&&legacyTab?.toLowerCase()==='grouped demand')return <Navigate to="/ngo/grouped-demand" replace/>;
-  if(pathname==='/ai')return <><main className="assistant-screen"><Assistant/></main><nav className={'mobile-nav'+(ngo?' ngo-mobile-nav':'')} aria-label="Mobile navigation">{(ngo?ngoMobileNav:nav).map(([title,path,Icon])=><NavLink key={path} to={path} end={path==='/ngo'} state={path==='/ai'?{page}:undefined}><Icon size={20}/>{title}</NavLink>)}</nav></>;
-  return <><Header ngo={ngo}/><main className="wrap"><Routes>
+  if(pathname==='/ai')return <><DemoBanner/><main className="assistant-screen"><Assistant/></main><nav className={'mobile-nav'+(ngo?' ngo-mobile-nav':'')} aria-label="Mobile navigation">{(ngo?ngoMobileNav:nav).map(([title,path,Icon])=><NavLink key={path} to={path} end={path==='/ngo'} state={path==='/ai'?{page}:undefined}><Icon size={20}/>{title}</NavLink>)}</nav></>;
+  return <><Header ngo={ngo}/><DemoBanner/><main className="wrap"><Routes>
 <Route path="/" element={<Navigate to="/home" replace/>}/><Route path="/home" element={<Dashboard/>}/>
 <Route path="/request" element={<RequestForm/>}/><Route path="/report" element={<Navigate to="/request" replace/>}/><Route path="/review" element={<Review/>}/>
 <Route path="/nearby" element={<Discover/>}/><Route path="/map" element={<Discover map/>}/><Route path="/requests/:id" element={<Detail/>}/><Route path="/requests/:id/coordination" element={<Coordination/>}/>

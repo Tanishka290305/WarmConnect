@@ -26,11 +26,17 @@ Parameters:
     AllowedValues: ['true', 'false']
     Default: 'false'
     Description: Enable Amazon Transcribe Streaming without audio storage
+  EnableGuestDemo:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'true'
+    Description: Enable temporary guest user and NGO demonstrations
 
 Conditions:
   HasFrontendOrigin: !Not [!Equals [!Ref FrontendOrigin, '']]
   HasMedia: !Equals [!Ref EnableMedia, 'true']
   HasVoice: !Equals [!Ref EnableVoice, 'true']
+  HasGuestDemo: !Equals [!Ref EnableGuestDemo, 'true']
 
 Globals:
   Function:
@@ -68,6 +74,12 @@ Resources:
               - 'http://127.0.0.1:5173'
               - 'http://localhost:5173'
               - !If [HasFrontendOrigin, !Ref FrontendOrigin, !Ref 'AWS::NoValue']
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireGuestPhotos
+            Status: Enabled
+            Prefix: photos/guest-
+            ExpirationInDays: 1
       Tags:
         - Key: Project
           Value: WarmConnect
@@ -104,6 +116,9 @@ Resources:
       KeySchema:
         - AttributeName: key
           KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: demoExpiresAt
+        Enabled: true
       Tags:
         - Key: Project
           Value: WarmConnect
@@ -205,6 +220,7 @@ Resources:
           WARMCONNECT_WEATHER_ENABLED: '1'
           WARMCONNECT_MEDIA_BUCKET: !If [HasMedia, !Ref MediaBucket, !Ref 'AWS::NoValue']
           WARMCONNECT_VOICE_STREAMING: !If [HasVoice, '1', '0']
+          WARMCONNECT_GUEST_DEMO: !If [HasGuestDemo, '1', '0']
           WARMCONNECT_COGNITO_USERINFO_URL: !Sub 'https://${CognitoDomainPrefix}.auth.${AWS::Region}.amazoncognito.com/oauth2/userInfo'
 
   AiFunction:
@@ -239,7 +255,7 @@ Resources:
         Project: WarmConnect
 
   ApiStage:
-    DependsOn: [PlaceSearchRoute, PlaceDetailsRoute, PlaceReverseRoute]
+    DependsOn: [PlaceSearchRoute, PlaceDetailsRoute, PlaceReverseRoute, GuestSessionRoute, GuestApiRoute]
     Type: AWS::ApiGatewayV2::Stage
     Properties:
       ApiId: !Ref HttpApi
@@ -249,6 +265,12 @@ Resources:
         ThrottlingBurstLimit: 30
         ThrottlingRateLimit: 15
       RouteSettings:
+        'POST /guest/session':
+          ThrottlingBurstLimit: 5
+          ThrottlingRateLimit: 2
+        'ANY /guest/{proxy+}':
+          ThrottlingBurstLimit: 15
+          ThrottlingRateLimit: 8
         'GET /places/search':
           ThrottlingBurstLimit: 12
           ThrottlingRateLimit: 5
@@ -317,6 +339,24 @@ Resources:
       AuthorizationType: JWT
       AuthorizerId: !Ref CognitoAuthorizer
       AuthorizationScopes: [openid, aws.cognito.signin.user.admin]
+      Target: !Sub 'integrations/${CoreIntegration}'
+
+  GuestSessionRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: CoreApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'POST /guest/session'
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${CoreIntegration}'
+
+  GuestApiRoute:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: CoreApiPermission
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'ANY /guest/{proxy+}'
+      AuthorizationType: NONE
       Target: !Sub 'integrations/${CoreIntegration}'
 
   AiExtractRoute:

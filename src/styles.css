@@ -111,3 +111,6 @@ header{background:#fffefa;border-bottom:1px solid var(--line)}.bar,.wrap,footer{
 .request-assignments>summary{cursor:pointer;padding:.25rem 0}
 .request-assignments[open]>summary{margin-bottom:1rem}
 .quantity-box{width:6rem;max-width:100%;padding:.45rem .65rem;border:1px solid #cbbfa9;border-radius:.5rem;background:white;font:inherit}
+.guest-signin{border-top:1px solid var(--line);padding-top:14px}
+.guest-banner{display:flex;justify-content:center;align-items:center;gap:16px;padding:8px 16px;background:#fff4ce;color:#634d0d;font-size:13px;text-align:center}
+.guest-banner button{font-size:inherit;white-space:nowrap}

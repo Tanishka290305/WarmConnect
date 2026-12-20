@@ -160,7 +160,7 @@ def routes(method, path, params, service, data, token):
     raise Problem(404, 'Endpoint was not found.')
 
 
-def handle_core(event, user):
+def handle_core(event, user, *, database=None):
     http = event.get('requestContext', {}).get('http', {})
     method = http.get('method')
     path = (event.get('rawPath') or http.get('path') or '/').rstrip('/') or '/'
@@ -179,7 +179,8 @@ def handle_core(event, user):
             return response(200, lookup(params))
         if method == 'POST' and path == '/places/reverse':
             return response(200, places.reverse(data))
-        database = store()
+        if database is None:
+            database = store()
         if path == '/profile' and user.get('sub') and not user.get('email'):
             saved = database.get('profile#' + user['sub'])
             if not saved or not saved.get('email'):
@@ -195,4 +196,7 @@ def handle_core(event, user):
 
 
 def core_handler(event, context):
+    if (event.get('rawPath') or '').startswith('/guest/'):
+        from .guest import handle_guest
+        return handle_guest(event)
     return handle_core(event, claims(event))

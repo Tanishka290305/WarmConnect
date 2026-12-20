@@ -188,9 +188,9 @@ def understand(question, history, lookup):
     return parse_plan(value, lookup.org) or keyword_plan(question, history, lookup.org)
 
 
-def assistant(request, user):
+def assistant(request, user, *, database=None):
     question, history, page, location = read_request(request)
-    lookup = Retrieval(store(), user, question, page, history, location)
+    lookup = Retrieval(store() if database is None else database, user, question, page, history, location)
     small_talk = bool(SMALL_TALK.fullmatch(question.strip()))
     plan = dict(EMPTY_PLAN) if small_talk else understand(question, history, lookup)
     sources = lookup.collect(plan)
@@ -342,14 +342,14 @@ def parse_extraction(answer, mode):
         raise Problem(502, 'The model could not prepare a structured draft. Complete the fields manually.') from exc
 
 
-def handle_ai(event, user):
+def handle_ai(event, user, *, database=None):
     try:
         if not user.get('sub'):
             raise Problem(401, 'Sign in to use AI extraction.')
         request = body(event)
         path = (event.get('rawPath') or '').rstrip('/')
         if path == '/ai/assistant':
-            return response(200, assistant(request, user))
+            return response(200, assistant(request, user, database=database))
         if path == '/ai/audio/upload':
             return response(200, media.upload(request, user['sub'], 'audio'))
         if path == '/ai/audio/transcribe':
