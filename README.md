@@ -91,13 +91,9 @@ The following screenshots were captured using the live guest demo and its sample
 | --- | --- |
 | ![NGO dashboard showing available donations and collected inventory](docs/screenshots/ngo.jpg) | ![Matching view showing a selected donation for an urgent blanket request](docs/screenshots/smart-matching.jpg) |
 
-### AI assistant
-
-![Assistant responding to a nearby donation question with relevant request links](docs/screenshots/assistant.jpg)
-
-### Mobile experience
-
-![WarmConnect mobile homepage showing nearby requests and bottom navigation](docs/screenshots/mobile.jpg)
+| Mobile experience | AI assistant |
+| --- | --- |
+| ![WarmConnect mobile homepage showing nearby requests and bottom navigation](docs/screenshots/mobile.jpg) | ![Assistant responding to a nearby donation question with relevant request links](docs/screenshots/assistant.jpg) |
 
 ## Technology stack
 
